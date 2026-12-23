@@ -48,7 +48,7 @@ st.markdown(
         padding: 12px 14px;
         margin-bottom: 10px;
     }
-    .explain-card { border-left: 3px solid #29b6f6; }
+    .explain-card { border-left: 3px solid #29b6f6; line-height: 1.6; }
     .news-card a { color: #58a6ff; text-decoration: none; font-weight: 600; font-size: 15px; }
     .news-meta { color: #8b949e; font-size: 12px; margin-top: 4px; font-family: monospace; }
     .badge-bull { background: #133929; color: #3fb950; padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 11px; }
@@ -113,6 +113,7 @@ TAPE_INDICES = {
     "GOLD ETF": "GOLDBEES.NS",
 }
 
+
 # --- SESSION STATE FOR VIRTUAL PORTFOLIO ---
 def init_portfolio():
     return {
@@ -124,13 +125,47 @@ def init_portfolio():
         "trades": [],
     }
 
+
 if "portfolio" not in st.session_state:
     st.session_state.portfolio = init_portfolio()
 state = st.session_state.portfolio
 state.setdefault("peak_price", {})
 
 
-# --- DATA LOADERS ---
+# --- DATA HELPERS ---
+def flatten_ohlcv(df):
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df = df.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df = df.loc[:, ~df.columns.duplicated()]
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    if "Close" in df.columns:
+        df = df.dropna(subset=["Close"])
+    return df
+
+
+def extract_close_df(raw, expected_tickers):
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+    if isinstance(raw.columns, pd.MultiIndex):
+        if "Close" in raw.columns.get_level_values(0):
+            closes = raw["Close"]
+        else:
+            closes = raw
+    elif "Close" in raw.columns:
+        closes = raw[["Close"]].copy()
+        if len(expected_tickers) == 1:
+            closes.columns = [expected_tickers[0]]
+    else:
+        closes = raw
+    if isinstance(closes, pd.Series):
+        closes = closes.to_frame(name=expected_tickers[0])
+    return closes.dropna(axis=1, how="all").ffill()
+
+
+# --- CACHED DATA LOADERS ---
 @st.cache_data(ttl=86400)
 def load_nse_stock_list():
     url = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
@@ -155,17 +190,14 @@ def load_nse_stock_list():
     return fb, False
 
 
-def flatten_ohlcv(df):
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    return df.dropna(how="all")
-
-
 @st.cache_data(ttl=600)
 def load_ticker_tape():
     syms = list(TAPE_INDICES.values())
-    raw = yf.download(syms, period="5d", auto_adjust=True, progress=False, threads=False)
-    closes = raw["Close"] if "Close" in raw.columns else raw
+    try:
+        raw = yf.download(syms, period="5d", auto_adjust=True, progress=False, threads=False)
+        closes = extract_close_df(raw, syms)
+    except Exception:
+        return []
     results = []
     for label, sym in TAPE_INDICES.items():
         if sym in closes.columns:
@@ -181,15 +213,20 @@ def load_ticker_tape():
 
 @st.cache_data(ttl=600)
 def load_ohlcv(ticker, period):
-    raw = yf.download(ticker, period=period, auto_adjust=True, progress=False, threads=False)
-    return flatten_ohlcv(raw)
+    try:
+        raw = yf.download(ticker, period=period, auto_adjust=True, progress=False, threads=False)
+        return flatten_ohlcv(raw)
+    except Exception:
+        return pd.DataFrame()
 
 
 @st.cache_data(ttl=900)
 def load_macro_df():
-    raw = yf.download(MACRO_TICKERS, period="2y", auto_adjust=True, progress=False, threads=False)
-    closes = raw["Close"] if "Close" in raw.columns else raw
-    return closes.dropna(axis=1, how="all").ffill()
+    try:
+        raw = yf.download(MACRO_TICKERS, period="2y", auto_adjust=True, progress=False, threads=False)
+        return extract_close_df(raw, MACRO_TICKERS)
+    except Exception:
+        return pd.DataFrame()
 
 
 @st.cache_data(ttl=3600)
@@ -250,7 +287,8 @@ def fetch_daily_news(query, max_items=12):
 
 # --- FEATURE ENGINEERING, REGIME & ENSEMBLE MODEL ---
 def build_features(df, macro):
-    price = df["Close"].dropna()
+    df = flatten_ohlcv(df)
+    price = df["Close"].astype(float)
     feat = pd.DataFrame(index=price.index)
     feat["ret_1d"] = price.pct_change(1)
     feat["ret_5d"] = price.pct_change(5)
@@ -264,12 +302,12 @@ def build_features(df, macro):
     loss = (-delta.clip(upper=0)).rolling(14).mean()
     feat["rsi_14"] = 100 - (100 / (1 + (gain / loss.replace(0, np.nan))))
 
-    # ATR % (14)
+    # ATR (14)
     if {"High", "Low", "Close"}.issubset(df.columns):
         tr = pd.concat([
             df["High"] - df["Low"],
-            (df["High"] - df["Close"].shift(1)).abs(),
-            (df["Low"] - df["Close"].shift(1)).abs(),
+            (df["High"] - price.shift(1)).abs(),
+            (df["Low"] - price.shift(1)).abs(),
         ], axis=1).max(axis=1)
         feat["atr_14"] = tr.rolling(14).mean()
         feat["atr_pct"] = feat["atr_14"] / price
@@ -277,12 +315,13 @@ def build_features(df, macro):
         feat["atr_14"] = price * feat["vol_20"]
         feat["atr_pct"] = feat["vol_20"]
 
-    for m in MACRO_TICKERS:
-        if m in macro.columns:
-            aligned = macro[m].reindex(price.index).ffill()
-            feat[f"{m}_lag"] = aligned.shift(1) if m == "^INDIAVIX" else aligned.pct_change(5).shift(1)
+    if macro is not None and not macro.empty:
+        for m in MACRO_TICKERS:
+            if m in macro.columns:
+                aligned = macro[m].reindex(price.index).ffill()
+                feat[f"{m}_lag"] = aligned.shift(1) if m == "^INDIAVIX" else aligned.pct_change(5).shift(1)
 
-    return feat
+    return feat, price
 
 
 def make_boost_model():
@@ -294,17 +333,27 @@ def make_boost_model():
     return GradientBoostingClassifier(n_estimators=80, max_depth=3, learning_rate=0.05, random_state=42)
 
 
-def prob_of_one(model, X_row):
-    if 1 in model.classes_:
-        idx = list(model.classes_).index(1)
-        return float(model.predict_proba(X_row)[0][idx])
-    return 0.50
+def fit_pair(X, y):
+    if y.nunique() < 2:
+        return None, None
+    rf = RandomForestClassifier(n_estimators=100, max_depth=4, random_state=42).fit(X, y)
+    gb = make_boost_model().fit(X, y)
+    return rf, gb
+
+
+def prob_of_one(model, X_rows):
+    if model is None:
+        return np.full(len(X_rows), 0.50)
+    classes = list(model.classes_)
+    if 1 in classes:
+        return model.predict_proba(X_rows)[:, classes.index(1)]
+    return np.zeros(len(X_rows))
 
 
 def detect_regime(latest_row):
-    vix = float(latest_row["^INDIAVIX_lag"]) if "^INDIAVIX_lag" in latest_row else 15.0
-    vol = float(latest_row["vol_20"]) if "vol_20" in latest_row else 0.01
-    ma = float(latest_row["ma_ratio"]) if "ma_ratio" in latest_row else 0.0
+    vix = float(latest_row["^INDIAVIX_lag"]) if "^INDIAVIX_lag" in latest_row and pd.notna(latest_row["^INDIAVIX_lag"]) else 15.0
+    vol = float(latest_row["vol_20"]) if "vol_20" in latest_row and pd.notna(latest_row["vol_20"]) else 0.01
+    ma = float(latest_row["ma_ratio"]) if "ma_ratio" in latest_row and pd.notna(latest_row["ma_ratio"]) else 0.0
     if vix >= 22.0 or vol >= 0.025:
         return "HIGH VOLATILITY"
     if ma >= 0.015:
@@ -319,35 +368,36 @@ def run_ensemble_quant(ticker, news_score):
     df = load_ohlcv(ticker, "2y")
     if df.empty or len(df) < 90:
         return None
+
     macro = load_macro_df()
-    feat = build_features(df, macro)
+    feat, price = build_features(df, macro)
     feature_cols = [c for c in feat.columns if c != "atr_14"]
 
-    future_price = df["Close"].shift(-5)
-    feat["target"] = np.where(future_price.isna(), np.nan, (future_price > df["Close"]).astype(float))
+    future_price = price.shift(-5)
+    feat["target"] = pd.Series(
+        np.where(future_price.isna(), np.nan, (future_price > price).astype(float)),
+        index=price.index,
+    )
 
-    latest_full = feat.dropna(subset=feature_cols).iloc[[-1]]
-    latest_X = latest_full[feature_cols]
+    valid_latest = feat.dropna(subset=feature_cols)
     train_data = feat.dropna(subset=feature_cols + ["target"])
-    if len(train_data) < 50:
+    if valid_latest.empty or len(train_data) < 50:
         return None
 
+    latest_full = valid_latest.iloc[[-1]]
+    latest_X = latest_full[feature_cols]
     X, y = train_data[feature_cols], train_data["target"].astype(int)
     split = int(len(X) * 0.80)
 
     # Out-of-sample evaluation
-    rf_eval = RandomForestClassifier(n_estimators=120, max_depth=4, random_state=42).fit(X.iloc[:split], y.iloc[:split])
-    gb_eval = make_boost_model().fit(X.iloc[:split], y.iloc[:split])
-    p_rf_test = rf_eval.predict_proba(X.iloc[split:])[:, list(rf_eval.classes_).index(1)] if 1 in rf_eval.classes_ else np.full(len(X) - split, 0.5)
-    p_gb_test = gb_eval.predict_proba(X.iloc[split:])[:, list(gb_eval.classes_).index(1)] if 1 in gb_eval.classes_ else np.full(len(X) - split, 0.5)
-    ens_preds = (((p_rf_test + p_gb_test) / 2.0) >= 0.50).astype(int)
-    test_acc = float((ens_preds == y.iloc[split:].values).mean())
+    rf_eval, gb_eval = fit_pair(X.iloc[:split], y.iloc[:split])
+    p_test = (prob_of_one(rf_eval, X.iloc[split:]) + prob_of_one(gb_eval, X.iloc[split:])) / 2.0
+    test_acc = float(((p_test >= 0.50).astype(int) == y.iloc[split:].values).mean())
 
     # Live ensemble fit on full completed history
-    rf_live = RandomForestClassifier(n_estimators=120, max_depth=4, random_state=42).fit(X, y)
-    gb_live = make_boost_model().fit(X, y)
-    rf_prob = prob_of_one(rf_live, latest_X)
-    gb_prob = prob_of_one(gb_live, latest_X)
+    rf_live, gb_live = fit_pair(X, y)
+    rf_prob = float(prob_of_one(rf_live, latest_X)[0])
+    gb_prob = float(prob_of_one(gb_live, latest_X)[0])
     ens_prob = (rf_prob + gb_prob) / 2.0
 
     composite = (0.72 * ens_prob) + (0.28 * ((news_score + 1.0) / 2.0))
@@ -360,34 +410,38 @@ def run_ensemble_quant(ticker, news_score):
     else:
         signal = "NEUTRAL"
 
-    # White-Box Explainability Bullets
+    # White-Box Explainability Bullets (HTML bold tags)
     row = latest_full.iloc[0]
     reasons = []
     if row["ma_ratio"] > 0.01:
-        reasons.append(f"**Bullish Trend:** 10-day average is **{row['ma_ratio']*100:+.1f}%** above the 50-day average.")
+        reasons.append(f"<b>Bullish Trend:</b> 10-day average is <b>{row['ma_ratio']*100:+.1f}%</b> above the 50-day average.")
     elif row["ma_ratio"] < -0.01:
-        reasons.append(f"**Bearish Trend:** 10-day average is **{row['ma_ratio']*100:+.1f}%** below the 50-day average.")
+        reasons.append(f"<b>Bearish Trend:</b> 10-day average is <b>{row['ma_ratio']*100:+.1f}%</b> below the 50-day average.")
     else:
-        reasons.append("**Flat Trend:** Short- and medium-term moving averages are nearly equal.")
+        reasons.append("<b>Flat Trend:</b> Short- and medium-term moving averages are nearly equal.")
 
     rsi_v = float(row["rsi_14"])
     if rsi_v >= 70:
-        reasons.append(f"**Overbought RSI ({rsi_v:.1f}):** Momentum is stretched; short-term pullback risk is elevated.")
+        reasons.append(f"<b>Overbought RSI ({rsi_v:.1f}):</b> Momentum is stretched; short-term pullback risk is elevated.")
     elif rsi_v <= 30:
-        reasons.append(f"**Oversold RSI ({rsi_v:.1f}):** Heavy recent selling often precedes mean-reversion bounces.")
+        reasons.append(f"<b>Oversold RSI ({rsi_v:.1f}):</b> Heavy recent selling often precedes mean-reversion bounces.")
     else:
-        reasons.append(f"**Balanced Momentum:** RSI(14) sits at **{rsi_v:.1f}** (neutral 30–70 zone).")
+        reasons.append(f"<b>Balanced Momentum:</b> RSI(14) sits at <b>{rsi_v:.1f}</b> (neutral 30–70 zone).")
 
-    if "^INDIAVIX_lag" in row:
+    if "^INDIAVIX_lag" in row and pd.notna(row["^INDIAVIX_lag"]):
         vix_v = float(row["^INDIAVIX_lag"])
         tone = "elevated fear — sizing reduced" if vix_v >= 20 else "calm volatility environment"
-        reasons.append(f"**Macro Fear Gauge:** India VIX is **{vix_v:.1f}** ({tone}).")
+        reasons.append(f"<b>Macro Fear Gauge:</b> India VIX is <b>{vix_v:.1f}</b> ({tone}).")
 
     news_tone = "positive" if news_score >= 0.15 else ("negative" if news_score <= -0.15 else "mixed/neutral")
-    reasons.append(f"**News Wire:** Recent headlines carry a **{news_tone}** sentiment score (**{news_score:+.2f}**).")
+    reasons.append(f"<b>News Wire:</b> Recent headlines carry a <b>{news_tone}</b> sentiment score (<b>{news_score:+.2f}</b>).")
 
     boost_label = "XGBoost" if HAS_XGB else "GradBoost"
-    reasons.append(f"**Ensemble Vote:** Random Forest (**{rf_prob*100:.1f}%**) + {boost_label} (**{gb_prob*100:.1f}%**) → **{ens_prob*100:.1f}%** 5-day upside odds.")
+    reasons.append(f"<b>Ensemble Vote:</b> Random Forest (<b>{rf_prob*100:.1f}%</b>) + {boost_label} (<b>{gb_prob*100:.1f}%</b>) → <b>{ens_prob*100:.1f}%</b> 5-day upside odds.")
+
+    importances = {}
+    if rf_live is not None and gb_live is not None:
+        importances = dict(zip(feature_cols, (rf_live.feature_importances_ + gb_live.feature_importances_) / 2.0))
 
     return {
         "rf_prob": rf_prob,
@@ -396,26 +450,31 @@ def run_ensemble_quant(ticker, news_score):
         "boost_name": boost_label,
         "test_acc": test_acc,
         "rsi": rsi_v,
-        "atr_14": float(row["atr_14"]),
+        "atr_14": float(row["atr_14"]) if pd.notna(row["atr_14"]) else float(price.iloc[-1] * 0.02),
         "regime": regime,
         "composite": composite,
         "signal": signal,
         "reasons": reasons,
-        "importances": dict(zip(feature_cols, (rf_live.feature_importances_ + gb_live.feature_importances_) / 2.0)),
+        "importances": importances,
     }
 
 
 # --- WALK-FORWARD BACKTESTER WITH REALISTIC INDIAN COSTS ---
 @st.cache_data(ttl=900)
-def run_walk_forward_backtest(ticker, cost_pct=0.15, entry_thresh=0.53):
+def run_walk_forward_backtest(ticker, cost_pct=0.15, entry_thresh=0.52):
     df = load_ohlcv(ticker, "2y")
     if df.empty or len(df) < 180:
         return None
+
     macro = load_macro_df()
-    feat = build_features(df, macro)
+    feat, price = build_features(df, macro)
     feature_cols = [c for c in feat.columns if c != "atr_14"]
-    feat["next_ret"] = df["Close"].pct_change().shift(-1)
-    feat["target"] = (df["Close"].shift(-5) > df["Close"]).astype(float)
+    feat["next_ret"] = price.pct_change().shift(-1)
+    future_price = price.shift(-5)
+    feat["target"] = pd.Series(
+        np.where(future_price.isna(), np.nan, (future_price > price).astype(float)),
+        index=price.index,
+    )
     data = feat.dropna(subset=feature_cols + ["next_ret", "target"]).copy()
     if len(data) < 120:
         return None
@@ -427,15 +486,13 @@ def run_walk_forward_backtest(ticker, cost_pct=0.15, entry_thresh=0.53):
 
     for i in range(start_idx, len(data)):
         if rf_m is None or (i - start_idx) % retrain_step == 0:
-            # Stop training 5 bars early so 5-day forward target never leaks into test day i
             train_end = max(30, i - 5)
             X_tr = data[feature_cols].iloc[:train_end]
             y_tr = data["target"].iloc[:train_end].astype(int)
-            rf_m = RandomForestClassifier(n_estimators=80, max_depth=4, random_state=42).fit(X_tr, y_tr)
-            gb_m = make_boost_model().fit(X_tr, y_tr)
+            rf_m, gb_m = fit_pair(X_tr, y_tr)
 
         X_cur = data[feature_cols].iloc[[i]]
-        p = (prob_of_one(rf_m, X_cur) + prob_of_one(gb_m, X_cur)) / 2.0
+        p = float((prob_of_one(rf_m, X_cur)[0] + prob_of_one(gb_m, X_cur)[0]) / 2.0)
         probs.append(p)
         positions.append(1 if p >= entry_thresh else 0)
 
@@ -444,8 +501,7 @@ def run_walk_forward_backtest(ticker, cost_pct=0.15, entry_thresh=0.53):
     bt["prob"] = probs
     bt["bh_ret"] = data["next_ret"].iloc[start_idx:].values
     bt["trade_change"] = bt["pos"].diff().abs().fillna(bt["pos"].iloc[0])
-    cost_rate = cost_pct / 100.0
-    bt["strat_ret"] = (bt["pos"] * bt["bh_ret"]) - (bt["trade_change"] * cost_rate)
+    bt["strat_ret"] = (bt["pos"] * bt["bh_ret"]) - (bt["trade_change"] * (cost_pct / 100.0))
 
     bt["Strategy (₹1L)"] = 100000.0 * (1.0 + bt["strat_ret"]).cumprod()
     bt["Buy & Hold (₹1L)"] = 100000.0 * (1.0 + bt["bh_ret"]).cumprod()
@@ -474,30 +530,37 @@ def scan_watchlist(watchlist_tickers):
     for t in watchlist_tickers:
         try:
             if isinstance(raw.columns, pd.MultiIndex):
-                sub = pd.DataFrame({
-                    col: raw[col][t] for col in ["Open", "High", "Low", "Close", "Volume"]
+                cols = {
+                    col: raw[col][t]
+                    for col in ["Open", "High", "Low", "Close", "Volume"]
                     if col in raw.columns.get_level_values(0) and t in raw[col].columns
-                }).dropna(subset=["Close"])
+                }
+                sub = flatten_ohlcv(pd.DataFrame(cols))
             else:
-                sub = raw.dropna(subset=["Close"])
+                sub = flatten_ohlcv(raw)
+
             if len(sub) < 90:
                 continue
-            feat = build_features(sub, macro)
+
+            feat, price = build_features(sub, macro)
             fcols = [c for c in feat.columns if c != "atr_14"]
-            future = sub["Close"].shift(-5)
-            feat["target"] = np.where(future.isna(), np.nan, (future > sub["Close"]).astype(float))
-            latest_full = feat.dropna(subset=fcols).iloc[[-1]]
+            future = price.shift(-5)
+            feat["target"] = pd.Series(
+                np.where(future.isna(), np.nan, (future > price).astype(float)),
+                index=price.index,
+            )
+            valid_latest = feat.dropna(subset=fcols)
             train = feat.dropna(subset=fcols + ["target"])
-            if len(train) < 50:
+            if valid_latest.empty or len(train) < 50:
                 continue
-            X, y = train[fcols], train["target"].astype(int)
-            rf = RandomForestClassifier(n_estimators=80, max_depth=4, random_state=42).fit(X, y)
-            gb = make_boost_model().fit(X, y)
-            prob = (prob_of_one(rf, latest_full[fcols]) + prob_of_one(gb, latest_full[fcols])) / 2.0
+
+            latest_full = valid_latest.iloc[[-1]]
+            rf, gb = fit_pair(train[fcols], train["target"].astype(int))
+            prob = float((prob_of_one(rf, latest_full[fcols])[0] + prob_of_one(gb, latest_full[fcols])[0]) / 2.0)
             regime = detect_regime(latest_full.iloc[0])
             rsi_v = float(latest_full["rsi_14"].iloc[0])
             ret5 = float(latest_full["ret_5d"].iloc[0]) * 100
-            last_p = float(sub["Close"].iloc[-1])
+            last_p = float(price.iloc[-1])
             sig = "BULLISH" if prob >= 0.57 and regime != "HIGH VOLATILITY" else ("BEARISH" if prob <= 0.43 else "NEUTRAL")
             rows.append({
                 "Ticker": t, "Price (₹)": round(last_p, 2), "5D Chg (%)": round(ret5, 2),
@@ -506,6 +569,7 @@ def scan_watchlist(watchlist_tickers):
             })
         except Exception:
             continue
+
     out = pd.DataFrame(rows)
     if not out.empty:
         out = out.sort_values("AI Up Prob (%)", ascending=False).reset_index(drop=True)
@@ -514,7 +578,7 @@ def scan_watchlist(watchlist_tickers):
 
 # --- BLOOMBERG-STYLE PLOTLY CHART BUILDER ---
 def build_terminal_chart(df, ticker, chart_type, overlays, show_volume, show_rsi, show_macd):
-    df = df.copy()
+    df = df.dropna(subset=[c for c in ["Open", "High", "Low", "Close"] if c in df.columns]).copy()
     sub_panels = []
     if show_volume and "Volume" in df.columns:
         sub_panels.append("Volume")
@@ -678,7 +742,7 @@ if tape_data:
     for col, (lbl, val, chg) in zip(cols, tape_data):
         col.metric(lbl, f"{val:,.2f}", f"{chg:+.2f}%")
 
-# --- 6 TABS ---
+# --- 6 NAVIGATION TABS ---
 tab_chart, tab_screener, tab_backtest, tab_paper, tab_news, tab_dir = st.tabs([
     "📈 Terminal & AI",
     "🔍 AI Screener",
@@ -714,7 +778,6 @@ with tab_chart:
 
         st.plotly_chart(build_terminal_chart(ohlcv, active_ticker, chart_type, overlays, show_volume, show_rsi, show_macd), width="stretch")
 
-        # White-Box "Why This Trade?" Card + Fundamental Snapshot
         c_left, c_right = st.columns([3, 2])
         with c_left:
             st.subheader("🧠 Why This AI Signal?")
@@ -732,12 +795,14 @@ with tab_chart:
                 mcap_str = f"₹{mcap/1e7:,.0f} Cr" if mcap else "N/A"
                 pe_str = f"{fund['P/E Ratio']:.2f}" if fund.get("P/E Ratio") else "N/A"
                 roe_str = f"{fund['ROE (%)']:.1f}%" if fund.get("ROE (%)") else "N/A"
+                hi_52 = f"₹{fund['52W High']:,.2f}" if fund.get("52W High") else "N/A"
+                lo_52 = f"₹{fund['52W Low']:,.2f}" if fund.get("52W Low") else "N/A"
                 f_df = pd.DataFrame([
                     {"Metric": "Sector / Category", "Value": str(fund.get("Sector", "N/A"))},
                     {"Metric": "Market Cap", "Value": mcap_str},
                     {"Metric": "P/E Ratio", "Value": pe_str},
                     {"Metric": "Return on Equity (ROE)", "Value": roe_str},
-                    {"Metric": "52W High / Low", "Value": f"₹{fund.get('52W High') or 0:,.2f} / ₹{fund.get('52W Low') or 0:,.2f}"},
+                    {"Metric": "52W High / Low", "Value": f"{hi_52} / {lo_52}"},
                 ])
                 st.dataframe(f_df, width="stretch", hide_index=True)
 
@@ -803,7 +868,6 @@ with tab_paper:
     if not ohlcv.empty:
         live_price = float(ohlcv["Close"].iloc[-1])
         atr_val = quant["atr_14"] if quant and quant["atr_14"] > 0 else live_price * 0.02
-        # ATR Volatility Position Sizing: Risk Budget / (2 * ATR)
         risk_budget = state["cash"] * risk_per_trade_pct
         atr_suggested_qty = max(1, int(risk_budget // (2.0 * atr_val))) if atr_val > 0 else 1
         max_affordable = int(state["cash"] // live_price) if live_price > 0 else 0
@@ -815,7 +879,8 @@ with tab_paper:
         with c_t1:
             qty_input = st.number_input("Quantity (Virtual Shares)", min_value=1, value=max(1, suggested_qty), step=1)
         with c_t2:
-            st.write(""); st.write("")
+            st.write("")
+            st.write("")
             if st.button("🟢 Paper BUY", type="primary", width="stretch"):
                 cost = qty_input * live_price
                 if state["cash"] >= cost:
@@ -831,7 +896,8 @@ with tab_paper:
                 else:
                     st.warning("Not enough virtual cash.")
         with c_t3:
-            st.write(""); st.write("")
+            st.write("")
+            st.write("")
             if st.button("🔴 Paper SELL", width="stretch"):
                 owned = state["holdings"].get(active_ticker, 0)
                 if owned >= qty_input:
@@ -850,9 +916,7 @@ with tab_paper:
 
     if held_tickers:
         h_raw = yf.download(held_tickers, period="5d", auto_adjust=True, progress=False, threads=False)
-        h_close = h_raw["Close"] if "Close" in h_raw.columns else h_raw
-        if isinstance(h_close, pd.Series):
-            h_close = h_close.to_frame(name=held_tickers[0])
+        h_close = extract_close_df(h_raw, held_tickers)
 
         for t in held_tickers:
             qty = state["holdings"][t]
@@ -882,13 +946,12 @@ with tab_paper:
         st.subheader("Current Virtual Holdings (With Trailing Stop)")
         st.dataframe(pd.DataFrame(holdings_rows), width="stretch", hide_index=True)
 
-    # Portfolio Correlation Heatmap
     st.subheader("🔥 Portfolio Diversification & Correlation Heatmap")
     hm_default = held_tickers if len(held_tickers) >= 2 else ["NIFTYBEES.NS", "GOLDBEES.NS", "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS"]
     hm_tickers = st.multiselect("Assets to check correlation (1Y daily returns)", options=nse_df["TICKER"].tolist(), default=[t for t in hm_default if t in nse_df["TICKER"].tolist()])
     if len(hm_tickers) >= 2:
         corr_raw = yf.download(hm_tickers, period="1y", auto_adjust=True, progress=False, threads=False)
-        corr_close = corr_raw["Close"].ffill().dropna()
+        corr_close = extract_close_df(corr_raw, hm_tickers).dropna()
         if not corr_close.empty and corr_close.shape[1] >= 2:
             corr_mat = corr_close.pct_change().dropna().corr().round(2)
             hfig = go.Figure(data=go.Heatmap(
