@@ -1,0 +1,119 @@
+{
+  "starting_cash": 100000.0,
+  "cash": 12478.954778205865,
+  "holdings": {
+    "NIFTYBEES.NS": 62,
+    "GOLDBEES.NS": 178,
+    "RELIANCE.NS": 14,
+    "TCS.NS": 3,
+    "HDFCBANK.NS": 10,
+    "ICICIBANK.NS": 11
+  },
+  "avg_buy": {
+    "NIFTYBEES.NS": 290.8856872253418,
+    "GOLDBEES.NS": 101.421901638031,
+    "RELIANCE.NS": 1236.8525000000002,
+    "TCS.NS": 2536.7995,
+    "HDFCBANK.NS": 865.9970622253419,
+    "ICICIBANK.NS": 1622.43
+  },
+  "peak_price": {
+    "NIFTYBEES.NS": 290.45001220703125,
+    "GOLDBEES.NS": 101.2699966430664,
+    "RELIANCE.NS": 1235.0,
+    "TCS.NS": 2533.0,
+    "HDFCBANK.NS": 864.7000122070312,
+    "ICICIBANK.NS": 1620.0
+  },
+  "trades": [
+    {
+      "Time": "2026-12-24 01:55 IST",
+      "Action": "AUTO BUY",
+      "Asset": "NIFTYBEES.NS",
+      "Qty": 62,
+      "Price (\u20b9)": 290.45
+    },
+    {
+      "Time": "2026-12-24 01:55 IST",
+      "Action": "AUTO BUY",
+      "Asset": "GOLDBEES.NS",
+      "Qty": 178,
+      "Price (\u20b9)": 101.27
+    },
+    {
+      "Time": "2026-12-24 01:55 IST",
+      "Action": "AUTO BUY",
+      "Asset": "RELIANCE.NS",
+      "Qty": 14,
+      "Price (\u20b9)": 1235.0
+    },
+    {
+      "Time": "2026-12-24 01:55 IST",
+      "Action": "AUTO BUY",
+      "Asset": "TCS.NS",
+      "Qty": 3,
+      "Price (\u20b9)": 2533.0
+    },
+    {
+      "Time": "2026-12-24 01:55 IST",
+      "Action": "AUTO BUY",
+      "Asset": "HDFCBANK.NS",
+      "Qty": 10,
+      "Price (\u20b9)": 864.7
+    },
+    {
+      "Time": "2026-12-24 01:55 IST",
+      "Action": "AUTO BUY",
+      "Asset": "ICICIBANK.NS",
+      "Qty": 11,
+      "Price (\u20b9)": 1620.0
+    }
+  ],
+  "equity_history": [
+    {
+      "date": "2026-12-24",
+      "total_value": 99868.92,
+      "cash": 12478.95,
+      "pnl": -131.08
+    }
+  ],
+  "latest_signals": {
+    "NIFTYBEES.NS": {
+      "price": 290.45001220703125,
+      "signal": "BULLISH",
+      "ai_prob": 63.9,
+      "news": 0.46
+    },
+    "GOLDBEES.NS": {
+      "price": 101.2699966430664,
+      "signal": "BULLISH",
+      "ai_prob": 64.9,
+      "news": -0.04
+    },
+    "RELIANCE.NS": {
+      "price": 1235.0,
+      "signal": "BULLISH",
+      "ai_prob": 63.1,
+      "news": 0.25
+    },
+    "TCS.NS": {
+      "price": 2533.0,
+      "signal": "NEUTRAL",
+      "ai_prob": 40.8,
+      "news": 0.28
+    },
+    "HDFCBANK.NS": {
+      "price": 864.7000122070312,
+      "signal": "NEUTRAL",
+      "ai_prob": 52.2,
+      "news": 0.29
+    },
+    "ICICIBANK.NS": {
+      "price": 1620.0,
+      "signal": "BULLISH",
+      "ai_prob": 62.8,
+      "news": 0.31
+    }
+  },
+  "last_run": "2026-12-24 01:55 IST"
+}
