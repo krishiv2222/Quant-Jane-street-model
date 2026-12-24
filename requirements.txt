@@ -7,3 +7,4 @@ vaderSentiment
 plotly
 requests
 xgboost
+google-genai
