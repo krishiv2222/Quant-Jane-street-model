@@ -562,12 +562,32 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
 
         # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
              # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
-     modes = [True, False] if api_key.startswith("AQ.") else [False, True]
+     # Try standard Google AI Studio first (supports both AQ. and AIza keys), then Vertex fallback
+     preferred_models = [
+         "gemini-3.8-flash",
+         "gemini-3.6-flash",
+         "gemini-3.5-flash-lite",
+         "gemini-helium",
+         "gemini-4-hydrogen",
+     ]
      last_err = ""
-     for use_vertex in modes:
+     for use_vertex in [False, True]:
          try:
              client = genai.Client(vertexai=use_vertex, api_key=api_key)
-             for model_id in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+             candidate_models = list(preferred_models)
+             # Auto-discover active text models on your key as extra backup
+             try:
+                 for m in client.models.list():
+                     m_name = getattr(m, "name", "").replace("models/", "")
+                     actions = getattr(m, "supported_actions", []) or []
+                     if m_name and "gemini" in m_name and ("generateContent" in actions or not actions):
+                         if not any(x in m_name for x in ["image", "tts", "live", "embedding", "transcribe", "omni"]):
+                             if m_name not in candidate_models:
+                                 candidate_models.append(m_name)
+             except Exception:
+                 pass
+
+             for model_id in candidate_models[:10]:
                  try:
                      resp = client.models.generate_content(model=model_id, contents=prompt)
                      if resp and resp.text:
