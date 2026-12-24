@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -13,7 +14,6 @@ import requests
 import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 try:
@@ -21,12 +21,6 @@ try:
     HAS_GENAI = True
 except ImportError:
     HAS_GENAI = False
-
-try:
-    from xgboost import XGBClassifier
-    HAS_XGB = True
-except ImportError:
-    HAS_XGB = False
 
 # ==============================================================================
 # 1. CONFIG & CLEAN FINTECH THEME
@@ -77,12 +71,35 @@ FALLBACK_STOCKS = [
     ("SUNPHARMA", "Sun Pharmaceutical Industries Limited"),
     ("HAL", "Hindustan Aeronautics Limited"),
     ("TRENT", "Trent Limited"),
+    ("TATAMOTORS", "Tata Motors Limited"),
+    ("TATASTEEL", "Tata Steel Limited"),
+    ("WIPRO", "Wipro Limited"),
+    ("MARUTI", "Maruti Suzuki India Limited"),
+    ("ADANIENT", "Adani Enterprises Limited"),
 ]
-DEFAULT_SCREENER = [
-    "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "INFY.NS", "SBIN.NS",
-    "BHARTIARTL.NS", "ITC.NS", "LT.NS", "BAJFINANCE.NS", "SUNPHARMA.NS", "HAL.NS",
-]
-MACRO_TICKERS = ["^GSPC", "INR=X", "^INDIAVIX"]
+
+COMMON_US_TICKERS = {"AAPL", "NVDA", "TSLA", "MSFT", "GOOGL", "AMZN", "META", "NFLX", "AMD", "JPM", "AXP"}
+CHAT_STOPWORDS = {
+    "THE", "AND", "FOR", "ARE", "BUT", "NOT", "YOU", "ALL", "CAN", "HAD", "HER", "WAS", "ONE", "OUR", "OUT",
+    "DAY", "GET", "HAS", "HIM", "HIS", "HOW", "MAN", "NEW", "NOW", "OLD", "SEE", "TWO", "WAY", "WHO", "BOY",
+    "DID", "ITS", "LET", "PUT", "SAY", "SHE", "TOO", "USE", "WHY", "BUY", "SELL", "HOLD", "WHAT", "WHEN",
+    "WITH", "FROM", "THIS", "THAT", "HAVE", "WILL", "YOUR", "BEST", "GOOD", "RISK", "PLAN", "FUND", "GOLD",
+    "BANK", "CASH", "MARKET", "STOCK", "STOCKS", "TRADE", "TRADES", "PROFIT", "LOSS", "PRICE", "TODAY",
+    "ABOUT", "EXPLAIN", "TELL", "GIVE", "SHOW", "CHECK", "SHOULD", "WOULD", "COULD", "VAR", "CVAR", "RSI",
+    "EMA", "SMA", "ATR", "VWAP", "BETA", "SHARPE", "KELLY", "NIFTY", "SENSEX", "INDIA", "INDIAN", "MUTUAL",
+    "MONEY", "BOND", "BONDS", "CRORE", "LAKH", "PORTFOLIO", "STRATEGY", "PATTERN", "PATTERNS", "HIGH", "LOW",
+}
+
+FINANCE_GLOSSARY = {
+    "kelly": "**Quarter-Kelly Formula:** Full Kelly is `f* = (p·b - (1 - p)) / b`, where `p` is win probability and `b` is reward-to-risk ratio (`1.75` here). Institutions scale it by **0.25 (Quarter-Kelly)** to capture strong compounding while drastically cutting drawdowns if win estimates are slightly off.",
+    "var": "**Value at Risk (95% VaR) & CVaR:** 95% Daily VaR estimates the worst loss expected on a normal day (19 out of 20 trading days). **CVaR (Expected Shortfall)** goes further—it averages the losses on the worst 5% crash days so tail risk is visible.",
+    "sharpe": "**Sharpe & Sortino Ratios:** **Sharpe** = `(Return - Risk-Free Rate) / Total Volatility` (measures return per unit of total risk; >1.0 is solid, >2.0 is strong). **Sortino** only penalizes *downside* volatility, ignoring upside rallies.",
+    "vwap": "**VWAP (Volume-Weighted Average Price):** The average price institutions paid throughout the day weighted by volume. Trading above intraday VWAP signals net institutional buying pressure.",
+    "atr": "**ATR (Average True Range):** Measures a stock's average daily price swing in ₹. Your desk uses `2.0 × ATR` for trailing stop-losses and `3.5 × ATR` for take-profit targets so volatile stocks automatically get wider stops and smaller share counts.",
+    "rsi": "**RSI (Relative Strength Index, 14-period):** Momentum oscillator from 0 to 100. Above 70 indicates stretched/overbought conditions (your bot avoids chasing buys above RSI 72); below 30 indicates oversold conditions.",
+    "beta": "**Portfolio Beta (vs Nifty 50):** Measures market sensitivity. A Beta of `1.0` moves in lockstep with Nifty 50; `0.5` means half as much swing during market crashes (achieved via Bonds, Money Market, and Gold sleeves).",
+    "circuit breaker": "**Drawdown Circuit Breaker:** An automated kill-switch used by institutional risk desks. If your ₹1 Crore portfolio drops **6%** from its peak equity, the bot stops opening new equity trades and shifts risk into Money Market (`LIQUIDCASE.NS`) and Gold.",
+}
 
 for key, default in [("selected_trade_idx", None), ("chat_history", []), ("chart_ticker", "RELIANCE.NS"), ("user_gemini_key", "")]:
     st.session_state.setdefault(key, default)
@@ -92,6 +109,7 @@ for key, default in [("selected_trade_idx", None), ("chat_history", []), ("chart
 # 2. DATA LOADERS & LIVE GITHUB SYNC
 # ==============================================================================
 def fmt_inr(val):
+    val = float(val or 0.0)
     if abs(val) >= 1e7:
         return f"₹{val/1e7:,.2f} Cr"
     if abs(val) >= 1e5:
@@ -261,7 +279,7 @@ def load_mf_history(scheme_code):
 
 
 # ==============================================================================
-# 3. 100% WORKING AI CHAT ENGINE (GEMINI API + INSTITUTIONAL QUANT FALLBACK)
+# 3. GENERAL-PURPOSE AI CHAT ENGINE (ANSWERS ALL QUESTIONS + LIVE MARKET DATA)
 # ==============================================================================
 def get_active_gemini_key():
     key = st.session_state.get("user_gemini_key", "").strip()
@@ -275,30 +293,157 @@ def get_active_gemini_key():
     return os.getenv("GEMINI_API_KEY", "").strip()
 
 
-def deterministic_quant_reply(question, selected_trade, portfolio, plan):
-    """Zero-key institutional quant brain — guarantees 100% working chat at all times."""
+def detect_stock_in_question(question, nse_df):
+    """Detects any NSE (.NS) or major US stock mentioned in a user's question and fetches live stats."""
+    q_up = question.upper()
+    ticker_found = None
+
+    # 1. Explicit .NS / .BO suffix
+    m = re.search(r"\b([A-Z0-9&-]{2,15}\.(?:NS|BO))\b", q_up)
+    if m:
+        ticker_found = m.group(1)
+
+    # 2. Match tokens against common US tickers or NSE symbols
+    if not ticker_found:
+        tokens = re.findall(r"\b[A-Z0-9&-]{2,15}\b", q_up)
+        nse_syms = set(nse_df["SYMBOL"].str.upper().tolist()) if nse_df is not None and not nse_df.empty else set()
+        for tok in tokens:
+            if tok in CHAT_STOPWORDS:
+                continue
+            if tok in COMMON_US_TICKERS:
+                ticker_found = tok
+                break
+            if len(tok) >= 3 and tok in nse_syms:
+                ticker_found = f"{tok}.NS"
+                break
+
+    # 3. Common friendly company aliases
+    if not ticker_found:
+        aliases = {
+            "RELIANCE": "RELIANCE.NS", "HDFC": "HDFCBANK.NS", "ICICI": "ICICIBANK.NS",
+            "INFOSYS": "INFY.NS", "TATA MOTORS": "TATAMOTORS.NS", "TATA STEEL": "TATASTEEL.NS",
+            "AIRTEL": "BHARTIARTL.NS", "BAJAJ FINANCE": "BAJFINANCE.NS", "STATE BANK": "SBIN.NS",
+            "SBI": "SBIN.NS", "APPLE": "AAPL", "NVIDIA": "NVDA", "TESLA": "TSLA",
+        }
+        for name, sym in aliases.items():
+            if name in q_up:
+                ticker_found = sym
+                break
+
+    if not ticker_found:
+        return None
+
+    df = load_ohlcv(ticker_found, "6mo")
+    if df.empty or len(df) < 10:
+        return None
+
+    c = df["Close"].astype(float)
+    last_p = float(c.iloc[-1])
+    prev_p = float(c.iloc[-2]) if len(c) >= 2 else last_p
+    chg_1d = ((last_p - prev_p) / prev_p) * 100 if prev_p else 0.0
+    p_1m = float(c.iloc[-22]) if len(c) >= 22 else float(c.iloc[0])
+    chg_1m = ((last_p - p_1m) / p_1m) * 100 if p_1m else 0.0
+
+    sma20 = float(c.rolling(20).mean().iloc[-1]) if len(c) >= 20 else last_p
+    sma50 = float(c.rolling(50).mean().iloc[-1]) if len(c) >= 50 else sma20
+    d = c.diff()
+    rsi = float((100 - (100 / (1 + (d.clip(lower=0).rolling(14).mean() / (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan))))).iloc[-1])
+    trend = "UPTREND (SMA20 > SMA50)" if sma20 > sma50 * 1.005 else ("DOWNTREND (SMA20 < SMA50)" if sma20 < sma50 * 0.995 else "SIDEWAYS")
+    arts, news_sc = fetch_daily_news(f"{ticker_found.replace('.NS', '')} stock", max_items=4)
+
+    return {
+        "ticker": ticker_found,
+        "currency": "₹" if ticker_found.endswith((".NS", ".BO")) else "$",
+        "price": round(last_p, 2),
+        "chg_1d": round(chg_1d, 2),
+        "chg_1m": round(chg_1m, 2),
+        "rsi_14": round(rsi, 1) if not np.isnan(rsi) else 50.0,
+        "sma20": round(sma20, 2),
+        "sma50": round(sma50, 2),
+        "trend": trend,
+        "news_score": round(news_sc, 2),
+        "top_headline": arts[0]["title"] if arts else "No recent headlines",
+    }
+
+
+def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap):
+    """Comprehensive zero-key quant brain that answers general, portfolio, market, stock, and trade questions."""
     q = question.lower().strip()
     trades = (portfolio or {}).get("trades", [])
     picks = (plan or {}).get("picks", {})
     rm = (portfolio or {}).get("risk_metrics", {})
     holdings = (portfolio or {}).get("holdings", {})
 
-    # 1. Risk & Institutional Math questions
-    if any(w in q for w in ["var", "risk", "sharpe", "sortino", "beta", "circuit", "safe", "drawdown"]):
-        if not rm:
-            return "Risk metrics will calculate automatically on your bot's first ₹1 Crore run. Once active, I track **95% Daily VaR**, **CVaR (Expected Shortfall)**, **Sharpe**, **Sortino**, **Nifty Beta**, and a **6% Drawdown Circuit Breaker** that moves capital into Money Market (`LIQUIDCASE.NS`) and Gold during crashes."
-        cb_txt = "ACTIVE (defensive mode)" if portfolio.get("circuit_breaker") else "ARMED & SAFE (normal trading)"
+    # 1. Finance Concept / Formula Questions ("what is ...", "explain ...")
+    if any(p in q for p in ["what is", "what are", "explain ", "define ", "formula", "meaning of", "how does"]):
+        for kw, definition in FINANCE_GLOSSARY.items():
+            if kw in q and not any(w in q for w in ["my portfolio", "my risk", "this trade"]):
+                return definition
+
+    # 2. Live Stock Analysis (if user asked about any specific stock)
+    if stock_snap and not any(w in q for w in ["why did you", "exit plan", "how did you calculate"]):
+        cur = stock_snap["currency"]
+        rsi_v = stock_snap["rsi_14"]
+        rsi_lbl = "Overbought" if rsi_v >= 70 else ("Oversold" if rsi_v <= 30 else "Neutral")
+        held_qty = holdings.get(stock_snap["ticker"], 0)
+        held_line = f"\n- **Your Desk Position:** Currently holding **{held_qty} shares**." if held_qty > 0 else "\n- **Your Desk Position:** Not currently held in the ₹1 Crore portfolio."
         return (
-            f"### Institutional Risk Desk Report\n"
-            f"- **95% Daily Value at Risk (VaR):** **₹{rm.get('var_95_inr', 0):,.0f}** ({rm.get('var_95_pct', 0)}% daily)\n"
-            f"- **95% Expected Shortfall (CVaR):** **₹{rm.get('cvar_95_inr', 0):,.0f}** (average worst-5% tail day)\n"
-            f"- **Risk-Adjusted Ratios:** Sharpe **{rm.get('sharpe', 0)}** | Sortino **{rm.get('sortino', 0)}** | Annualized Vol **{rm.get('ann_vol_pct', 0)}%**\n"
-            f"- **Market Sensitivity (Beta vs Nifty 50):** **{rm.get('beta_nifty', 0)}** (below 1.0 means lower crash exposure than Nifty)\n"
-            f"- **Drawdown Circuit Breaker (6% limit):** `{cb_txt}`"
+            f"### Live Quant Snapshot: **{stock_snap['ticker']}**\n"
+            f"- **Latest Price:** **{cur}{stock_snap['price']:,.2f}** (1D: `{stock_snap['chg_1d']:+.2f}%` | 1M: `{stock_snap['chg_1m']:+.2f}%`)\n"
+            f"- **Technical Trend:** **{stock_snap['trend']}** (SMA20: {cur}{stock_snap['sma20']:,.2f} | SMA50: {cur}{stock_snap['sma50']:,.2f})\n"
+            f"- **Momentum:** RSI(14) is **{rsi_v}** ({rsi_lbl})\n"
+            f"- **News Sentiment:** `{stock_snap['news_score']:+.2f}` — *{stock_snap['top_headline']}*"
+            f"{held_line}\n\n"
+            f"*Educational simulation only — not personalized financial advice.*"
         )
 
-    # 2. Mutual Funds / Money Market / Allocation questions
-    if any(w in q for w in ["mutual", "money market", "liquid", "bond", "gilt", "gold", "allocation", "diversif"]):
+    # 3. Live Market Indices Check (Nifty, Sensex, VIX, Gold)
+    if any(w in q for w in ["nifty", "sensex", "market today", "vix", "bank nifty", "how is the market"]):
+        idx_map = {"NIFTY 50": "^NSEI", "SENSEX": "^BSESN", "BANK NIFTY": "^NSEBANK", "INDIA VIX": "^INDIAVIX", "GOLD ETF": "GOLDBEES.NS"}
+        prices = fetch_live_prices(list(idx_map.values()), {})
+        lines = [f"- **{name}:** {prices[sym]:,.2f}" for name, sym in idx_map.items() if sym in prices]
+        if lines:
+            return "### Live Indian Market Pulse\n" + "\n".join(lines)
+
+    # 4. Full Portfolio Overview / Balance / P&L / Holdings
+    if any(w in q for w in ["portfolio", "balance", "profit", "loss", "p&l", "pnl", "holdings", "what do i own", "summary", "status", "how much money", "performance"]):
+        if not portfolio:
+            return "Your ₹1 Crore virtual desk hasn't executed its first run yet. Trigger **Run workflow** in GitHub Actions to deploy capital."
+        held = [k for k, v in holdings.items() if v > 0]
+        live_p = fetch_live_prices(held, portfolio.get("mf_schemes", {}))
+        cash = float(portfolio.get("cash", 0.0))
+        h_val = sum(holdings[k] * live_p.get(k, float(portfolio.get("avg_buy", {}).get(k, 0.0))) for k in held)
+        tot = cash + h_val
+        start = float(portfolio.get("starting_cash", 10_000_000.0))
+        pnl = tot - start
+        pnl_pct = (pnl / start) * 100 if start else 0.0
+        pos_lines = [
+            f"- **{k}** (`{portfolio.get('asset_class', {}).get(k, 'Equity')}`): {holdings[k]} units — **{fmt_inr(holdings[k] * live_p.get(k, portfolio.get('avg_buy', {}).get(k, 0.0)))}**"
+            for k in held[:10]
+        ]
+        return (
+            f"### ₹1 Crore Virtual Desk Overview\n"
+            f"- **Total Equity:** **{fmt_inr(tot)}** (Total P&L: `₹{pnl:+,.0f}` / `{pnl_pct:+.2f}%`)\n"
+            f"- **Cash Available:** {fmt_inr(cash)} | **Total Executions:** {len(trades)}\n"
+            f"- **Last Bot Run:** {portfolio.get('last_run', 'N/A')}\n\n"
+            + ("**Active Holdings:**\n" + "\n".join(pos_lines) if pos_lines else "Currently 100% in virtual cash.")
+        )
+
+    # 5. Institutional Risk & VaR Report
+    if any(w in q for w in ["var", "cvar", "risk", "sharpe", "sortino", "beta", "circuit", "drawdown", "safe"]):
+        if not rm:
+            return "Live risk metrics will populate after your bot's first ₹1 Crore run. Your desk tracks **95% VaR**, **CVaR**, **Sharpe**, **Sortino**, **Nifty Beta**, and a **6% Drawdown Circuit Breaker**."
+        cb_txt = "ACTIVE (defensive mode)" if portfolio.get("circuit_breaker") else "ARMED & SAFE"
+        return (
+            f"### Institutional Risk Desk Report\n"
+            f"- **95% Daily VaR:** **{fmt_inr(rm.get('var_95_inr', 0))}** ({rm.get('var_95_pct', 0)}% daily)\n"
+            f"- **95% Tail CVaR:** **{fmt_inr(rm.get('cvar_95_inr', 0))}** ({rm.get('cvar_95_pct', 0)}% tail average)\n"
+            f"- **Sharpe / Sortino:** `{rm.get('sharpe', 0)}` / `{rm.get('sortino', 0)}` | **Annual Volatility:** `{rm.get('ann_vol_pct', 0)}%`\n"
+            f"- **Nifty Beta:** `{rm.get('beta_nifty', 0)}` | **6% Circuit Breaker:** `{cb_txt}`"
+        )
+
+    # 6. Mutual Funds / Money Market / Allocation
+    if any(w in q for w in ["mutual", "money market", "liquid", "bond", "gilt", "allocation", "diversif", "treasury"]):
         cls_map = (portfolio or {}).get("asset_class", {})
         by_cls = {}
         for k, qty in holdings.items():
@@ -307,86 +452,100 @@ def deterministic_quant_reply(question, selected_trade, portfolio, plan):
                 by_cls[c] = by_cls.get(c, 0.0) + (qty * float(portfolio.get("avg_buy", {}).get(k, 0.0)))
         lines = [f"- **{k}:** {fmt_inr(v)}" for k, v in by_cls.items()]
         return (
-            "### ₹1 Crore Multi-Asset Treasury Architecture\n"
-            "Instead of leaving money idle or betting 100% on volatile stocks, the desk splits capital like a bank:\n"
-            "- **Active Quant Equities (up to 45%):** Auto-picked NSE stocks timed via 15m VWAP & EMA 9/21.\n"
-            "- **Indian Mutual Funds (20%):** Real AMFI NAVs (HDFC Top 100, UTI Nifty 50 Index, Parag Parikh Flexi Cap).\n"
-            "- **Money Market Treasury (15% + Idle Sweep):** `LIQUIDCASE.NS` overnight T-bill/TREPS ETF so idle cash earns yield.\n"
-            "- **Govt Bonds (10%) & Gold/Silver (10%):** `LTGILTBEES.NS`, `GOLDBEES.NS`, `SILVERBEES.NS` to cushion crashes.\n\n"
-            + ("**Current Cost Basis by Sleeve:**\n" + "\n".join(lines) if lines else "")
+            "### Multi-Asset Treasury Allocation\n"
+            "- **Active Quant Equities (up to 45%):** Auto-picked NSE stocks with Quarter-Kelly sizing & VWAP timing.\n"
+            "- **Indian Mutual Funds (20%):** Live AMFI NAVs (HDFC Top 100, UTI Nifty 50 Index, Parag Parikh Flexi Cap).\n"
+            "- **Money Market Treasury (15% + Idle Sweep):** `LIQUIDCASE.NS` overnight TREPS/T-bill ETF.\n"
+            "- **Govt Bonds (10%) & Gold/Silver (10%):** `LTGILTBEES.NS`, `GOLDBEES.NS`, `SILVERBEES.NS`.\n\n"
+            + ("**Deployed Cost by Sleeve:**\n" + "\n".join(lines) if lines else "")
         )
 
-    # 3. Trade-Specific Why/How/Sizing/Exit breakdown
-    target_tr = selected_trade
-    for tr in reversed(trades):
-        sym = tr.get("Asset", "").replace(".NS", "").lower()
-        if sym and sym in q:
-            target_tr = tr
-            break
-    if target_tr is None and trades:
-        target_tr = trades[-1]
+    # 7. Today's Strategy Plan & Detected Patterns
+    if any(w in q for w in ["plan", "today", "strategy", "pick", "pattern", "watchlist", "what will you buy", "next trade"]):
+        if not picks:
+            return "Today's morning scan hasn't generated `daily_plan.json` yet. Trigger **Run workflow** in GitHub Actions to run today's scan."
+        top5 = sorted(picks.items(), key=lambda x: x[1].get("composite", 0), reverse=True)[:5]
+        lines = [
+            f"- **{t}** (`{v.get('bias')}`): Score **{v.get('composite')}/100** | ML Odds {v.get('ai_prob')}% | Kelly {v.get('kelly_weight')}% | Patterns: *{', '.join(v.get('patterns', []))}*"
+            for t, v in top5
+        ]
+        return f"### Today's Top Quant Picks ({plan.get('date', 'Latest')})\n" + "\n".join(lines)
 
-    if target_tr is None:
-        return "No automated ₹1 Crore executions have been logged yet. Trigger **Run workflow** in your GitHub Actions tab so the bot deploys your core Mutual Funds, Money Market sweep, Bonds, Gold, and top Quant Equity picks!"
+    # 8. Specific Trade Audit (ONLY when a trade is explicitly focused OR user asks about a trade)
+    asks_about_trade = any(w in q for w in ["trade", "why did you", "executed", "buy", "sell", "exit", "stop", "target", "qty", "quantity", "shares", "size"])
+    if selected_trade is not None or (asks_about_trade and trades):
+        target_tr = selected_trade or trades[-1]
+        asset = target_tr.get("Asset", "Asset")
+        act = target_tr.get("Action", "TRADE")
+        qty = target_tr.get("Qty", 0)
+        price = float(target_tr.get("Price (₹)", 0.0))
+        reason = target_tr.get("Reason", "Institutional quant rule")
+        p_info = picks.get(asset, {})
+        stop_p = (portfolio or {}).get("stop_price", {}).get(asset)
+        targ_p = (portfolio or {}).get("target_price", {}).get(asset)
 
-    asset = target_tr.get("Asset", "Asset")
-    act = target_tr.get("Action", "TRADE")
-    qty = target_tr.get("Qty", 0)
-    price = float(target_tr.get("Price (₹)", 0.0))
-    reason = target_tr.get("Reason", "Institutional quant rule")
-    p_info = picks.get(asset, {})
-    stop_p = (portfolio or {}).get("stop_price", {}).get(asset)
-    targ_p = (portfolio or {}).get("target_price", {}).get(asset)
+        parts = [
+            f"### Trade Audit: `{act}` {qty} × **{asset}** @ ₹{price:,.2f} *({fmt_inr(qty * price)})*",
+            f"- **Trigger:** `{reason}`",
+        ]
+        if p_info:
+            parts.append(f"- **Signals & Patterns:** Score **{p_info.get('composite')}/100** (ML {p_info.get('ai_prob')}%, News {p_info.get('news', 0):+.2f}) | Patterns: **{', '.join(p_info.get('patterns', []))}**")
+        if stop_p or targ_p:
+            parts.append(f"- **Exit Plan:** Trailing Stop **₹{stop_p:,.2f}** (`-2.0×ATR`) | Target **₹{targ_p:,.2f}** (`+3.5×ATR`)")
+        return "\n".join(parts)
 
-    resp = [
-        f"### Execution Audit: `{act}` {qty} × **{asset}** @ ₹{price:,.2f} *({fmt_inr(qty * price)})*",
-        f"**1. Why it executed:** `{reason}`",
-    ]
-    if p_info:
-        resp.append(
-            f"**2. Quantitative Signals & Patterns:** Composite Score **{p_info.get('composite')}/100** "
-            f"(Ensemble ML 5D Up Odds **{p_info.get('ai_prob')}%**, News **{p_info.get('news', 0):+.2f}**) | "
-            f"Patterns Detected: **{', '.join(p_info.get('patterns', []))}**."
-        )
-    resp.append(
-        f"**3. Institutional Sizing Math:** Sized using **Quarter-Kelly** (`0.25 × (p·b - q)/b`, "
-        f"weight {p_info.get('kelly_weight', 'core')}%), capped by a **1.2% ATR volatility risk budget** and a **12% max single-stock ceiling**."
+    # 9. General Open-Ended Prompt (when no Gemini API key is connected yet)
+    return (
+        "Right now I am running in **Built-In Quant Mode** (no API key connected yet), so I can instantly answer:\n"
+        "- **Any live stock:** e.g., *\"How is RELIANCE doing?\"* or *\"Analyze NVDA\"*\n"
+        "- **Your ₹1 Crore desk:** *\"Show my portfolio summary\"*, *\"Check my VaR and risk\"*, *\"How are my mutual funds allocated?\"*\n"
+        "- **Market & strategy:** *\"How is Nifty today?\"*, *\"Show today's top AI picks\"*, *\"Explain Quarter-Kelly or VWAP\"*\n"
+        "- **Any trade audit:** Pick a trade above or ask *\"Why did you make the last trade?\"*\n\n"
+        "**Want me to answer literally ANY open-ended question like a full AI banker?** Paste a free key from **aistudio.google.com** into the **🔑 Connect Free Gemini API Key** box at the top of this page (or add `GEMINI_API_KEY` in Streamlit Secrets)!"
     )
-    if stop_p or targ_p:
-        resp.append(
-            f"**4. Active Exit Plan:** Trailing Stop-Loss at **₹{stop_p:,.2f}** (`-2.0×ATR`) | "
-            f"Take-Profit Target at **₹{targ_p:,.2f}** (`+3.5×ATR`, **1.75:1** reward-to-risk)."
-        )
-    return "\n\n".join(resp)
 
 
-def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history):
-    """Uses Gemini (google-genai) for full natural AI chat, with automatic deterministic quant fallback."""
+def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df):
+    """Answers ANY user question using Gemini AI with live desk & stock context, or the upgraded built-in quant engine."""
+    stock_snap = detect_stock_in_question(question, nse_df)
     api_key = get_active_gemini_key()
+
     if HAS_GENAI and api_key:
         try:
             client = genai.Client(api_key=api_key)
             context_blob = {
+                "current_ist_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
                 "desk_last_run": (portfolio or {}).get("last_run"),
+                "starting_cash_inr": (portfolio or {}).get("starting_cash", 10_000_000.0),
                 "cash_inr": (portfolio or {}).get("cash"),
                 "holdings": {k: v for k, v in (portfolio or {}).get("holdings", {}).items() if v > 0},
+                "avg_buy": (portfolio or {}).get("avg_buy", {}),
                 "asset_class": (portfolio or {}).get("asset_class", {}),
                 "stop_prices": (portfolio or {}).get("stop_price", {}),
                 "target_prices": (portfolio or {}).get("target_price", {}),
                 "risk_metrics": (portfolio or {}).get("risk_metrics", {}),
                 "circuit_breaker": (portfolio or {}).get("circuit_breaker", False),
-                "recent_trades": (portfolio or {}).get("trades", [])[-12:],
-                "focused_trade": selected_trade,
+                "recent_trades": (portfolio or {}).get("trades", [])[-15:],
                 "todays_ai_picks": (plan or {}).get("picks", {}),
             }
-            recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:400]}" for m in chat_history[-4:])
+            if selected_trade is not None:
+                context_blob["user_focused_trade"] = selected_trade
+            if stock_snap is not None:
+                context_blob["live_stock_lookup"] = stock_snap
+
+            recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:500]}" for m in chat_history[-8:])
             prompt = (
-                "You are the Chief Quantitative Risk & Portfolio Analyst for an educational ₹1 Crore virtual paper-trading desk "
-                "(modeled on institutional multi-asset practices: NSE Equities, Indian Mutual Funds, Money Market LIQUIDCASE, Govt Bonds, Gold/Silver).\n"
-                "Rules: Answer concisely using exact numbers from the LIVE DATA below. Explain patterns, Quarter-Kelly sizing, ATR stops, "
-                "VaR/CVaR, Sharpe, and trade triggers clearly. Remind the user this is a virtual simulation if they ask for guaranteed profits.\n\n"
+                "You are an expert, friendly Chief Investment Officer & Quantitative AI Assistant embedded inside the user's "
+                "₹1 Crore educational multi-asset virtual paper-trading platform.\n"
+                "CRITICAL RULES:\n"
+                "1. Answer the user's EXACT question directly and thoroughly—whether it is about general finance, investing strategy, "
+                "macroeconomics, math/risk formulas, Indian mutual funds, money market, a live stock lookup, their full portfolio, "
+                "a specific trade, or any other general question.\n"
+                "2. Do NOT force the answer to be about a specific trade unless the user asks about a trade or specifically refers to it.\n"
+                "3. Whenever relevant, cite exact live numbers from LIVE DESK DATA or LIVE STOCK LOOKUP below.\n"
+                "4. Be candid: never promise guaranteed profits; keep educational disclaimers brief and natural.\n\n"
                 f"LIVE DESK DATA:\n{json.dumps(context_blob, default=str)}\n\n"
-                f"RECENT CHAT:\n{recent_msgs}\n\n"
+                f"CONVERSATION HISTORY:\n{recent_msgs}\n\n"
                 f"USER QUESTION: {question}"
             )
             for model_id in ["gemini-2.5-flash", "gemini-2.0-flash"]:
@@ -398,7 +557,8 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history):
                     continue
         except Exception:
             pass
-    return deterministic_quant_reply(question, selected_trade, portfolio, plan), "Built-In Quant Engine"
+
+    return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap), "Built-In Quant Engine"
 
 
 # ==============================================================================
@@ -452,7 +612,6 @@ def page_live_desk():
         c3.metric("Active Positions", f"{len(held)} Assets", f"Cash: {fmt_inr(cls_totals['Cash'])}")
         c4.metric("Total Executions", len(trades), f"Beta: {rm.get('beta_nifty', 0)}")
 
-        # Sleeve Breakdown + Equity Curve
         g1, g2 = st.columns([1.2, 1.8])
         with g1:
             fig_pie = go.Figure(go.Pie(
@@ -471,7 +630,6 @@ def page_live_desk():
             else:
                 st.info("Equity curve will plot automatically after 2 trading days of runs.")
 
-        # Active Holdings Cards
         st.subheader("Active Multi-Asset Holdings")
         if not held:
             st.info("No holdings yet—trigger a workflow run in GitHub Actions.")
@@ -498,7 +656,6 @@ def page_live_desk():
                         st.session_state.selected_trade_idx = idx
                         st.switch_page(NAV_CHAT)
 
-        # Recent Executions Feed
         st.subheader("Live Execution Feed")
         for rev_i, tr in enumerate(reversed(trades[-15:])):
             orig_i = len(trades) - 1 - rev_i
@@ -516,54 +673,74 @@ def page_live_desk():
 
 
 def page_ai_chat():
-    st.title("💬 Institutional AI Trade Chat")
+    st.title("💬 Institutional AI Quant Chat")
     has_key = bool(get_active_gemini_key())
     if has_key and HAS_GENAI:
-        st.caption("🟢 Connected to **Gemini AI** with live access to your ₹1 Crore portfolio, trades, patterns, and risk metrics.")
+        st.caption("🟢 Connected to **Gemini AI** — ask literally anything (any stock, market trends, strategy, math, mutual funds, or your ₹1Cr trades).")
     else:
-        st.caption("⚡ Running **Built-In Quant Engine** (100% active now). Add a free `GEMINI_API_KEY` below or in Streamlit Secrets to unlock full conversational Gemini AI.")
-        with st.expander("🔑 Optional: Connect Free Gemini API Key (30 seconds)"):
-            k_in = st.text_input("Paste Gemini API Key (from aistudio.google.com)", type="password", value=st.session_state.user_gemini_key)
-            if st.button("Activate Gemini AI Chat"):
+        st.caption("⚡ Running **Built-In Quant Engine** (answers portfolio, live stocks, Nifty/VIX, risk, mutual funds, concepts, and trades). Add a free Gemini key below for 100% open-ended AI chat.")
+        with st.expander("🔑 Unlock Full Conversational Gemini AI (Free Key from aistudio.google.com)"):
+            k_in = st.text_input("Paste Gemini API Key", type="password", value=st.session_state.user_gemini_key)
+            if st.button("Activate Gemini AI"):
                 st.session_state.user_gemini_key = k_in.strip()
                 st.rerun()
 
     portfolio, _ = fetch_repo_json("portfolio.json")
     plan, _ = fetch_repo_json("daily_plan.json")
+    nse_df, _ = load_nse_stock_list()
     trades = (portfolio or {}).get("trades", [])
 
+    # Optional trade filter — defaults to General / All Questions so chat is NEVER stuck on one trade
     selected_trade = None
     if trades:
-        opts = [f"#{i+1} — {t.get('Action')} {t.get('Qty')} {t.get('Asset')} @ ₹{t.get('Price (₹)', 0)} ({t.get('Time', '')})" for i, t in enumerate(trades)]
-        def_i = st.session_state.selected_trade_idx
-        if def_i is None or def_i >= len(opts):
-            def_i = len(opts) - 1
-        pick_lbl = st.selectbox("Focus Trade (Optional):", opts, index=def_i)
-        st.session_state.selected_trade_idx = opts.index(pick_lbl)
-        selected_trade = trades[st.session_state.selected_trade_idx]
+        general_opt = "🌐 General / All Questions (No Trade Locked)"
+        trade_opts = [
+            f"#{i+1} — {t.get('Action')} {t.get('Qty')} {t.get('Asset')} @ ₹{t.get('Price (₹)', 0)} ({t.get('Time', '')})"
+            for i, t in enumerate(trades)
+        ]
+        all_opts = [general_opt] + trade_opts
+        cur_idx = st.session_state.selected_trade_idx
+        def_i = (cur_idx + 1) if (cur_idx is not None and 0 <= cur_idx < len(trades)) else 0
 
+        f_col1, f_col2 = st.columns([4, 1])
+        pick_lbl = f_col1.selectbox("Optional Trade Context:", all_opts, index=def_i)
+        chosen_pos = all_opts.index(pick_lbl)
+        if chosen_pos == 0:
+            st.session_state.selected_trade_idx = None
+            selected_trade = None
+        else:
+            st.session_state.selected_trade_idx = chosen_pos - 1
+            selected_trade = trades[chosen_pos - 1]
+        with f_col2:
+            st.write("")
+            st.write("")
+            if st.button("Reset to All", width="stretch"):
+                st.session_state.selected_trade_idx = None
+                st.rerun()
+
+    # Diverse Quick Prompts (NOT tied to a single trade)
     q1, q2, q3, q4 = st.columns(4)
     qp = None
-    if q1.button("Why this trade?", width="stretch"):
-        qp = "Why did you execute this trade and what patterns triggered it?"
-    if q2.button("Explain Kelly sizing", width="stretch"):
-        qp = "How did you calculate the exact position size using Quarter-Kelly and ATR?"
-    if q3.button("Check VaR & Risk", width="stretch"):
+    if q1.button("📊 Portfolio Summary", width="stretch"):
+        qp = "Give me a complete summary of my ₹1 Crore portfolio, P&L, and holdings."
+    if q2.button("🇮🇳 Market & Nifty Pulse", width="stretch"):
+        qp = "How is Nifty 50, Sensex, Bank Nifty, and India VIX looking today?"
+    if q3.button("🛡️ VaR & Risk Report", width="stretch"):
         qp = "Give me a full institutional risk report: VaR, CVaR, Sharpe, Beta, and circuit breaker."
-    if q4.button("Mutual Funds & Cash", width="stretch"):
-        qp = "How are my Mutual Funds, Money Market treasury, Bonds, and Gold allocated?"
+    if q4.button("🧠 Today's Top AI Picks", width="stretch"):
+        qp = "What are today's top AI stock picks and detected chart patterns?"
 
     for m in st.session_state.chat_history:
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
 
-    user_msg = st.chat_input("Ask anything about your trades, patterns, VaR, or strategy...")
+    user_msg = st.chat_input("Ask ANYTHING — e.g. 'How is RELIANCE doing?', 'Explain Sharpe ratio', 'Portfolio summary', 'Why did you buy?'")
     final_q = qp or user_msg
     if final_q:
         st.session_state.chat_history.append({"role": "user", "content": final_q})
-        with st.spinner("Analyzing live portfolio & risk math..."):
-            ans, engine_lbl = ask_quant_ai(final_q, selected_trade, portfolio, plan, st.session_state.chat_history)
-        st.session_state.chat_history.append({"role": "assistant", "content": f"{ans}\n\n*— Powered by {engine_lbl}*"})
+        with st.spinner("Thinking with live market & portfolio data..."):
+            ans, engine_lbl = ask_quant_ai(final_q, selected_trade, portfolio, plan, st.session_state.chat_history, nse_df)
+        st.session_state.chat_history.append({"role": "assistant", "content": f"{ans}\n\n*— {engine_lbl}*"})
         st.rerun()
 
     if st.session_state.chat_history and st.button("Clear Conversation"):
@@ -598,7 +775,6 @@ def page_risk_lab():
         unsafe_allow_html=True,
     )
 
-    # Live Correlation Heatmap
     held_mkt = [k for k, q in portfolio.get("holdings", {}).items() if q > 0 and not k.startswith("MF:")]
     tickers = held_mkt if len(held_mkt) >= 2 else ["LIQUIDCASE.NS", "LTGILTBEES.NS", "GOLDBEES.NS", "NIFTYBEES.NS", "RELIANCE.NS"]
     raw = yf.download(tickers, period="1y", auto_adjust=True, progress=False, threads=False)
@@ -614,7 +790,6 @@ def page_mutual_funds_treasury():
     st.title("🏦 Mutual Funds & Money Market Treasury")
     st.caption("Live AMFI Mutual Fund explorer (10,000+ Indian schemes via MFapi.in) + Overnight Money Market & Sovereign Bonds.")
 
-    # Money Market & Bond Snapshot
     t_prices = fetch_live_prices(["LIQUIDCASE.NS", "LTGILTBEES.NS", "GOLDBEES.NS", "SILVERBEES.NS"], {})
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Money Market (LIQUIDCASE)", f"₹{t_prices.get('LIQUIDCASE.NS', 0):,.2f}", "Overnight TREPS / T-Bills")
@@ -695,7 +870,8 @@ def page_charts():
         fig.add_trace(go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name=ticker, increasing_line_color="#10b981", decreasing_line_color="#f43f5e"), row=1, col=1)
     elif ctype == "Heikin-Ashi":
         hc = (df["Open"] + df["High"] + df["Low"] + df["Close"]) / 4.0
-        ho = np.zeros(len(df)); ho[0] = (df["Open"].iloc[0] + df["Close"].iloc[0]) / 2.0
+        ho = np.zeros(len(df))
+        ho[0] = (df["Open"].iloc[0] + df["Close"].iloc[0]) / 2.0
         for i in range(1, len(df)):
             ho[i] = (ho[i - 1] + hc.iloc[i - 1]) / 2.0
         hos = pd.Series(ho, index=df.index)
@@ -728,43 +904,4 @@ def page_news():
     arts, sc = fetch_daily_news(q_map[topic], max_items=15)
     st.metric("Feed Sentiment Score", f"{sc:+.2f}", "VADER (-1 Bearish to +1 Bullish)")
     for a in arts:
-        b = f'<span class="badge-buy">BULLISH ({a["score"]:+.2f})</span>' if a["score"] >= 0.15 else (f'<span class="badge-sell">BEARISH ({a["score"]:+.2f})</span>' if a["score"] <= -0.15 else f'<span class="badge-core">NEUTRAL ({a["score"]:+.2f})</span>')
-        st.markdown(f'<div class="news-card"><a href="{a["link"]}" target="_blank">{a["title"]}</a><div class="news-meta">{b} • {a["source"]} • {a["published"]}</div></div>', unsafe_allow_html=True)
-
-
-def page_all_stocks():
-    nse_df, _ = load_nse_stock_list()
-    st.title(f"📋 All Listed NSE Stocks ({len(nse_df):,})")
-    f1, f2 = st.columns([3, 1])
-    q = f1.text_input("Search Company Name or Symbol").strip().upper()
-    letter = f2.selectbox("Starting Letter", ["ALL"] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + ["0-9"])
-    filt = nse_df.copy()
-    if q:
-        filt = filt[filt["SYMBOL"].str.upper().str.contains(q, na=False) | filt["NAME OF COMPANY"].str.upper().str.contains(q, na=False)]
-    if letter == "0-9":
-        filt = filt[filt["SYMBOL"].str[0].str.isdigit()]
-    elif letter != "ALL":
-        filt = filt[filt["SYMBOL"].str.upper().str.startswith(letter)]
-    st.dataframe(filt[["SYMBOL", "NAME OF COMPANY", "TICKER"]].reset_index(drop=True), width="stretch", height=580, hide_index=True)
-
-
-# ==============================================================================
-# 5. MULTI-PAGE NAVIGATION
-# ==============================================================================
-NAV_LIVE = st.Page(page_live_desk, title="Live ₹1Cr Desk", icon="🔴", url_path="live", default=True)
-NAV_CHAT = st.Page(page_ai_chat, title="AI Quant Chat", icon="💬", url_path="chat")
-NAV_RISK = st.Page(page_risk_lab, title="Risk & Math Lab", icon="🛡️", url_path="risk")
-NAV_MF = st.Page(page_mutual_funds_treasury, title="Mutual Funds & MM", icon="🏦", url_path="treasury")
-NAV_PLAN = st.Page(page_strategy_patterns, title="Strategy & Patterns", icon="🧠", url_path="plan")
-NAV_CHARTS = st.Page(page_charts, title="Stock Charts", icon="📈", url_path="charts")
-NAV_NEWS = st.Page(page_news, title="Daily News", icon="📰", url_path="news")
-NAV_ALL = st.Page(page_all_stocks, title="All Listed Stocks", icon="📋", url_path="stocks")
-
-pg = st.navigation(
-    {
-        "Institutional Desk": [NAV_LIVE, NAV_CHAT, NAV_RISK, NAV_PLAN],
-        "Multi-Asset Markets": [NAV_MF, NAV_CHARTS, NAV_NEWS, NAV_ALL],
-    },
-    position="sidebar",
-)
-pg.run()
+        b = f'<span class
