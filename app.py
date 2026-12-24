@@ -561,21 +561,21 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
         )
 
         # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
-        modes = [True, False] if api_key.startswith("AQ.") else [False, True]
-        last_err = ""
-        for use_vertex in modes:
-            try:
-                client = genai.Client(vertexai=use_vertex, api_key=api_key)
-                for model_id in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
-                    try:
-                        resp = client.models.generate_content(model=model_id, contents=prompt)
-                        if resp and resp.text:
-                            return resp.text, f"Gemini AI ({model_id})"
-                    except Exception as e:
-                        last_err = str(e)
-            except Exception as e:
-                last_err = str(e)
-
+             # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
+     modes = [True, False] if api_key.startswith("AQ.") else [False, True]
+     last_err = ""
+     for use_vertex in modes:
+         try:
+             client = genai.Client(vertexai=use_vertex, api_key=api_key)
+             for model_id in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+                 try:
+                     resp = client.models.generate_content(model=model_id, contents=prompt)
+                     if resp and resp.text:
+                         return resp.text, f"Gemini AI ({model_id})"
+                 except Exception as e:
+                     last_err = str(e)
+         except Exception as e:
+             last_err = str(e)
         fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
         return fb, f"Built-In Fallback (API Error: {last_err[:140]})"
 
