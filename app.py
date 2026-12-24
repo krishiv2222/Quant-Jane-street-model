@@ -93,11 +93,12 @@ CHAT_STOPWORDS = {
     "ABOUT", "EXPLAIN", "TELL", "GIVE", "SHOW", "CHECK", "SHOULD", "WOULD", "COULD", "VAR", "CVAR", "RSI",
     "EMA", "SMA", "ATR", "VWAP", "BETA", "SHARPE", "KELLY", "NIFTY", "SENSEX", "INDIA", "INDIAN", "MUTUAL",
     "MONEY", "BOND", "BONDS", "CRORE", "LAKH", "PORTFOLIO", "STRATEGY", "PATTERN", "PATTERNS", "HIGH", "LOW",
+    "COMPARE", "PLATFORM", "PLATFORMS",
 }
 
 FINANCE_GLOSSARY = {
-    "kelly": "**Quarter-Kelly Formula:** Full Kelly is `f* = (p·b - (1 - p)) / b`, where `p` is win probability and `b` is reward-to-risk ratio (`1.75` here). Institutions scale it by **0.25 (Quarter-Kelly)** to capture compounding while drastically cutting drawdowns.",
-    "var": "**Value at Risk (95% VaR) & CVaR:** 95% Daily VaR estimates the worst loss expected on a normal day (19 out of 20 trading days). **CVaR (Expected Shortfall)** averages the losses on the worst 5% crash days.",
+    "kelly": "**Quarter-Kelly Formula:** Full Kelly is `f* = (p·b - (1 - p)) / b`, where `p` is win probability and `b` is reward-to-risk ratio (`1.75` here). Institutions scale it by **0.25 (Quarter-Kelly)** to capture compounding while cutting drawdowns.",
+    "var": "**Value at Risk (95% VaR) & CVaR:** 95% Daily VaR estimates the worst loss expected on a normal day (19 out of 20 trading days). **CVaR (Expected Shortfall)** averages losses on the worst 5% crash days.",
     "sharpe": "**Sharpe & Sortino Ratios:** **Sharpe** = `(Return - Risk-Free Rate) / Total Volatility`. **Sortino** only penalizes downside volatility, ignoring upside rallies.",
     "vwap": "**VWAP (Volume-Weighted Average Price):** The average price paid throughout the day weighted by volume. Trading above intraday VWAP signals net institutional buying pressure.",
     "atr": "**ATR (Average True Range):** Measures a stock's average daily price swing in ₹. Your desk uses `2.0 × ATR` for trailing stop-losses and `3.5 × ATR` for take-profit targets.",
@@ -338,10 +339,10 @@ def detect_stock_in_question(question, nse_df):
 
     if not ticker_found:
         aliases = {
-            "RELIANCE": "RELIANCE.NS", "HDFC": "HDFCBANK.NS", "ICICI": "ICICIBANK.NS",
-            "INFOSYS": "INFY.NS", "TATA MOTORS": "TATAMOTORS.NS", "TATA STEEL": "TATASTEEL.NS",
-            "AIRTEL": "BHARTIARTL.NS", "BAJAJ FINANCE": "BAJFINANCE.NS", "STATE BANK": "SBIN.NS",
-            "SBI": "SBIN.NS", "APPLE": "AAPL", "NVIDIA": "NVDA", "TESLA": "TSLA",
+            "RELIANCE": "RELIANCE.NS", "JIO": "RELIANCE.NS", "HDFC": "HDFCBANK.NS",
+            "ICICI": "ICICIBANK.NS", "INFOSYS": "INFY.NS", "TATA MOTORS": "TATAMOTORS.NS",
+            "TATA STEEL": "TATASTEEL.NS", "AIRTEL": "BHARTIARTL.NS", "BAJAJ FINANCE": "BAJFINANCE.NS",
+            "STATE BANK": "SBIN.NS", "SBI": "SBIN.NS", "APPLE": "AAPL", "NVIDIA": "NVDA", "TESLA": "TSLA",
         }
         for name, sym in aliases.items():
             if name in q_up:
@@ -551,7 +552,7 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
             "You are an expert Chief Investment Officer & Quantitative AI Assistant inside the user's "
             "₹1 Crore educational multi-asset virtual paper-trading platform.\n"
             "RULES:\n"
-            "1. Answer the user's EXACT question directly and thoroughly.\n"
+            "1. Answer the user's EXACT question directly and thoroughly (general finance, company comparisons, strategy, macro, math, mutual funds, live stocks, portfolio, or trades).\n"
             "2. Do NOT lock onto a specific trade unless the user asks about it.\n"
             "3. Cite exact live numbers from LIVE DESK DATA or LIVE STOCK LOOKUP whenever relevant.\n"
             "4. Be candid: never promise guaranteed profits.\n\n"
@@ -560,46 +561,45 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
             f"USER QUESTION: {question}"
         )
 
-        # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
-             # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
-     # Try standard Google AI Studio first (supports both AQ. and AIza keys), then Vertex fallback
-     preferred_models = [
-         "gemini-3.8-flash",
-         "gemini-3.6-flash",
-         "gemini-3.5-flash-lite",
-         "gemini-helium",
-         "gemini-4-hydrogen",
-     ]
-     last_err = ""
-     for use_vertex in [False, True]:
-         try:
-             client = genai.Client(vertexai=use_vertex, api_key=api_key)
-             candidate_models = list(preferred_models)
-             # Auto-discover active text models on your key as extra backup
-             try:
-                 for m in client.models.list():
-                     m_name = getattr(m, "name", "").replace("models/", "")
-                     actions = getattr(m, "supported_actions", []) or []
-                     if m_name and "gemini" in m_name and ("generateContent" in actions or not actions):
-                         if not any(x in m_name for x in ["image", "tts", "live", "embedding", "transcribe", "omni"]):
-                             if m_name not in candidate_models:
-                                 candidate_models.append(m_name)
-             except Exception:
-                 pass
+        preferred_models = [
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-4-hydrogen",
+            "gemini-helium",
+        ]
+        last_err = ""
+        for use_vertex in [False, True]:
+            try:
+                client = genai.Client(vertexai=use_vertex, api_key=api_key)
+                candidate_models = list(preferred_models)
+                try:
+                    for m in client.models.list():
+                        m_name = getattr(m, "name", "").replace("models/", "")
+                        actions = getattr(m, "supported_actions", []) or []
+                        if m_name and "gemini" in m_name and ("generateContent" in actions or not actions):
+                            if not any(x in m_name for x in ["image", "tts", "live", "embedding", "transcribe", "omni"]):
+                                if m_name not in candidate_models:
+                                    candidate_models.append(m_name)
+                except Exception:
+                    pass
 
-             for model_id in candidate_models[:10]:
-                 try:
-                     resp = client.models.generate_content(model=model_id, contents=prompt)
-                     if resp and resp.text:
-                         return resp.text, f"Gemini AI ({model_id})"
-                 except Exception as e:
-                     last_err = str(e)
-         except Exception as e:
-             last_err = str(e)
+                for model_id in candidate_models[:10]:
+                    try:
+                        resp = client.models.generate_content(model=model_id, contents=prompt)
+                        if resp and resp.text:
+                            return resp.text, f"Gemini AI ({model_id})"
+                    except Exception as e:
+                        last_err = str(e)
+            except Exception as e:
+                last_err = str(e)
+
         fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
         return fb, f"Built-In Fallback (API Error: {last_err[:140]})"
 
     return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap), "Built-In Quant Engine (No API Key)"
+
+
 # ==============================================================================
 # 4. PAGES (ONE CLEAN PAGE PER FEATURE)
 # ==============================================================================
@@ -766,7 +766,7 @@ def page_ai_chat():
     st.title("💬 Institutional AI Quant Chat")
     has_key = bool(get_active_gemini_key())
     if has_key and HAS_GENAI:
-        st.caption("🟢 Connected to **Gemini AI** — ask anything (any stock, market trends, strategy, math, mutual funds, or your ₹1Cr trades).")
+        st.caption("🟢 Connected to **Gemini AI** — ask anything (any stock, company comparisons, market trends, strategy, math, mutual funds, or your ₹1Cr trades).")
     else:
         st.caption("⚡ Running **Built-In Quant Engine**. Add a free Gemini API key below or in Streamlit Secrets for full open-ended AI chat.")
         with st.expander("🔑 Unlock Full Conversational Gemini AI (Free Key from aistudio.google.com)"):
@@ -822,7 +822,7 @@ def page_ai_chat():
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
 
-    user_msg = st.chat_input("Ask ANYTHING — e.g. 'How is RELIANCE doing?', 'Explain Sharpe ratio', 'Portfolio summary'")
+    user_msg = st.chat_input("Ask ANYTHING — e.g. 'Compare Infosys and Jio', 'Explain Sharpe ratio', 'Portfolio summary'")
     final_q = qp or user_msg
     if final_q:
         st.session_state.chat_history.append({"role": "user", "content": final_q})
