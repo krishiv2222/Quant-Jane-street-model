@@ -1,3 +1,4 @@
+import concurrent.futures
 import io
 import json
 import os
@@ -112,13 +113,24 @@ for key, default in [
     ("chat_history", []),
     ("chart_ticker", "RELIANCE.NS"),
     ("user_gemini_key", ""),
+    ("gemini_route_cache", {}),
 ]:
     st.session_state.setdefault(key, default)
 
 
 # ==============================================================================
-# 2. DATA LOADERS & LIVE GITHUB SYNC
+# 2. TIMEOUT HELPER, DATA LOADERS & LIVE GITHUB SYNC
 # ==============================================================================
+def run_with_timeout(fn, timeout_sec):
+    """Runs fn in a background thread and breaks out cleanly on timeout without hanging."""
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    fut = ex.submit(fn)
+    try:
+        return fut.result(timeout=timeout_sec)
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+
 def fmt_inr(val):
     val = float(val or 0.0)
     if abs(val) >= 1e7:
@@ -128,10 +140,11 @@ def fmt_inr(val):
     return f"₹{val:,.2f}"
 
 
+@st.cache_data(ttl=20)
 def fetch_repo_json(filename):
     url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{filename}?t={int(time.time() // 20)}"
     try:
-        r = requests.get(url, timeout=5)
+        r = requests.get(url, timeout=4)
         if r.status_code == 200:
             return r.json(), "GitHub Live"
     except Exception:
@@ -191,7 +204,7 @@ def load_nse_stock_list():
         r = requests.get(
             "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
             headers={"User-Agent": "Mozilla/5.0"},
-            timeout=6,
+            timeout=5,
         )
         r.raise_for_status()
         df = pd.read_csv(io.BytesIO(r.content))
@@ -226,7 +239,7 @@ def fetch_live_prices(tickers, mf_schemes):
         code = (mf_schemes or {}).get(t, {}).get("code")
         if code:
             try:
-                r = requests.get(f"https://api.mfapi.in/mf/{code}/latest", timeout=5)
+                r = requests.get(f"https://api.mfapi.in/mf/{code}/latest", timeout=4)
                 if r.status_code == 200 and r.json().get("data"):
                     prices[t] = float(r.json()["data"][0]["nav"])
             except Exception:
@@ -249,7 +262,7 @@ def fetch_daily_news(query, max_items=12):
     articles, seen = [], set()
     rss = f"https://news.google.com/rss/search?q={urllib.parse.quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
     try:
-        r = requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        r = requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=4)
         if r.status_code == 200:
             root = ET.fromstring(r.content)
             for item in root.findall(".//item")[:max_items]:
@@ -277,7 +290,7 @@ def fetch_daily_news(query, max_items=12):
 @st.cache_data(ttl=1800)
 def search_indian_mutual_funds(query):
     try:
-        r = requests.get("https://api.mfapi.in/mf/search", params={"q": query}, timeout=6)
+        r = requests.get("https://api.mfapi.in/mf/search", params={"q": query}, timeout=5)
         if r.status_code == 200:
             return r.json()[:30]
     except Exception:
@@ -288,7 +301,7 @@ def search_indian_mutual_funds(query):
 @st.cache_data(ttl=3600)
 def load_mf_history(scheme_code):
     try:
-        r = requests.get(f"https://api.mfapi.in/mf/{scheme_code}", timeout=8)
+        r = requests.get(f"https://api.mfapi.in/mf/{scheme_code}", timeout=6)
         if r.status_code == 200:
             payload = r.json()
             df = pd.DataFrame(payload.get("data", []))
@@ -302,7 +315,7 @@ def load_mf_history(scheme_code):
 
 
 # ==============================================================================
-# 3. GENERAL-PURPOSE AI CHAT ENGINE (GEMINI + BUILT-IN QUANT BRAIN)
+# 3. FAST AI CHAT ENGINE (CACHED MODEL DISCOVERY + HARD TIMEOUT)
 # ==============================================================================
 def get_active_gemini_key():
     key = st.session_state.get("user_gemini_key", "").strip()
@@ -370,7 +383,7 @@ def detect_stock_in_question(question, nse_df):
     loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
     rsi = float((100 - (100 / (1 + (gain / loss)))).iloc[-1])
     trend = "UPTREND" if sma20 > sma50 * 1.005 else ("DOWNTREND" if sma20 < sma50 * 0.995 else "SIDEWAYS")
-    arts, news_sc = fetch_daily_news(f"{ticker_found.replace('.NS', '')} stock", max_items=4)
+    arts, news_sc = fetch_daily_news(f"{ticker_found.replace('.NS', '')} stock", max_items=3)
 
     return {
         "ticker": ticker_found,
@@ -510,18 +523,60 @@ def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_s
         return "\n".join(parts)
 
     return (
-        "Running in **Built-In Quant Mode** (no Gemini API key detected yet). I can immediately answer:\n"
+        "Running in **Built-In Quant Mode**. I can immediately answer:\n"
         "- **Any live stock:** *\"How is RELIANCE doing?\"* or *\"Analyze NVDA\"*\n"
         "- **Your ₹1 Crore desk:** *\"Portfolio summary\"*, *\"Check VaR and risk\"*, *\"Mutual funds allocation\"*\n"
-        "- **Market & concepts:** *\"How is Nifty today?\"*, *\"Today's top AI picks\"*, *\"Explain Quarter-Kelly\"*\n\n"
-        "Add `GEMINI_API_KEY` in Streamlit Secrets (or paste it above) to unlock full open-ended Gemini AI answers!"
+        "- **Market & concepts:** *\"How is Nifty today?\"*, *\"Today's top AI picks\"*, *\"Explain Quarter-Kelly\"*"
     )
 
 
-def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df):
-    stock_snap = detect_stock_in_question(question, nse_df)
-    api_key = get_active_gemini_key()
+def discover_fast_models(api_key, use_vertex):
+    """Quickly discovers active Flash models on the user's key (capped to 6s)."""
+    def _scan():
+        client = genai.Client(vertexai=use_vertex, api_key=api_key)
+        found = []
+        for idx, m in enumerate(client.models.list()):
+            if idx >= 60:
+                break
+            name = getattr(m, "name", "").replace("models/", "")
+            actions = getattr(m, "supported_actions", []) or []
+            if not name or "gemini" not in name.lower():
+                continue
+            if actions and "generateContent" not in actions:
+                continue
+            skip = ("image", "tts", "live", "embedding", "transcribe", "omni", "audio", "vision", "2.0", "1.5", "1.0", "robotics", "computer")
+            if any(s in name.lower() for s in skip):
+                continue
+            found.append(name)
+        flash = sorted([x for x in found if "flash" in x.lower()], reverse=True)
+        other = sorted([x for x in found if "flash" not in x.lower()], reverse=True)
+        return (flash + other)[:3]
 
+    try:
+        discovered = run_with_timeout(_scan, timeout_sec=6)
+        if discovered:
+            return discovered
+    except Exception:
+        pass
+    return ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+
+
+def call_gemini_once(api_key, use_vertex, model_id, prompt):
+    def _go():
+        client = genai.Client(vertexai=use_vertex, api_key=api_key)
+        resp = client.models.generate_content(model=model_id, contents=prompt)
+        return resp.text if resp and resp.text else None
+
+    return run_with_timeout(_go, timeout_sec=15)
+
+
+def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df):
+    try:
+        stock_snap = run_with_timeout(lambda: detect_stock_in_question(question, nse_df), timeout_sec=5)
+    except Exception:
+        stock_snap = None
+
+    api_key = get_active_gemini_key()
     if not HAS_GENAI:
         fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
         return fb, "Built-In Quant Engine (Add 'google-genai' to requirements.txt)"
@@ -539,7 +594,7 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
             "target_prices": (portfolio or {}).get("target_price", {}),
             "risk_metrics": (portfolio or {}).get("risk_metrics", {}),
             "circuit_breaker": (portfolio or {}).get("circuit_breaker", False),
-            "recent_trades": (portfolio or {}).get("trades", [])[-15:],
+            "recent_trades": (portfolio or {}).get("trades", [])[-12:],
             "todays_ai_picks": (plan or {}).get("picks", {}),
         }
         if selected_trade is not None:
@@ -547,12 +602,12 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
         if stock_snap is not None:
             context_blob["live_stock_lookup"] = stock_snap
 
-        recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:500]}" for m in chat_history[-8:])
+        recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:400]}" for m in chat_history[-6:])
         prompt = (
             "You are an expert Chief Investment Officer & Quantitative AI Assistant inside the user's "
             "₹1 Crore educational multi-asset virtual paper-trading platform.\n"
             "RULES:\n"
-            "1. Answer the user's EXACT question directly and thoroughly (general finance, company comparisons, strategy, macro, math, mutual funds, live stocks, portfolio, or trades).\n"
+            "1. Answer the user's EXACT question directly and clearly.\n"
             "2. Do NOT lock onto a specific trade unless the user asks about it.\n"
             "3. Cite exact live numbers from LIVE DESK DATA or LIVE STOCK LOOKUP whenever relevant.\n"
             "4. Be candid: never promise guaranteed profits.\n\n"
@@ -561,41 +616,37 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
             f"USER QUESTION: {question}"
         )
 
-        preferred_models = [
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-4-hydrogen",
-            "gemini-helium",
-        ]
-        last_err = ""
-        for use_vertex in [False, True]:
+        key_sig = api_key[-8:]
+        route_cache = st.session_state.gemini_route_cache
+
+        # Fast path: reuse already-verified (use_vertex, model_id) in 1 single call
+        if key_sig in route_cache:
+            cached_v, cached_m = route_cache[key_sig]
             try:
-                client = genai.Client(vertexai=use_vertex, api_key=api_key)
-                candidate_models = list(preferred_models)
+                text = call_gemini_once(api_key, cached_v, cached_m, prompt)
+                if text:
+                    return text, f"Gemini AI ({cached_m})"
+            except Exception:
+                route_cache.pop(key_sig, None)
+
+        # Discovery path (runs ONCE per key, tries at most 3 models total)
+        errors = []
+        for use_vertex in [False, True]:
+            models = discover_fast_models(api_key, use_vertex)
+            for model_id in models[:2]:
                 try:
-                    for m in client.models.list():
-                        m_name = getattr(m, "name", "").replace("models/", "")
-                        actions = getattr(m, "supported_actions", []) or []
-                        if m_name and "gemini" in m_name and ("generateContent" in actions or not actions):
-                            if not any(x in m_name for x in ["image", "tts", "live", "embedding", "transcribe", "omni"]):
-                                if m_name not in candidate_models:
-                                    candidate_models.append(m_name)
-                except Exception:
-                    pass
+                    text = call_gemini_once(api_key, use_vertex, model_id, prompt)
+                    if text:
+                        route_cache[key_sig] = (use_vertex, model_id)
+                        return text, f"Gemini AI ({model_id})"
+                except concurrent.futures.TimeoutError:
+                    errors.append(f"{model_id}: timed out (15s)")
+                except Exception as e:
+                    errors.append(f"{model_id}: {str(e)[:90]}")
 
-                for model_id in candidate_models[:10]:
-                    try:
-                        resp = client.models.generate_content(model=model_id, contents=prompt)
-                        if resp and resp.text:
-                            return resp.text, f"Gemini AI ({model_id})"
-                    except Exception as e:
-                        last_err = str(e)
-            except Exception as e:
-                last_err = str(e)
-
+        err_summary = " | ".join(errors[:2]) or "Unknown API error"
         fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
-        return fb, f"Built-In Fallback (API Error: {last_err[:140]})"
+        return fb, f"Built-In Fallback ({err_summary})"
 
     return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap), "Built-In Quant Engine (No API Key)"
 
@@ -773,6 +824,7 @@ def page_ai_chat():
             k_in = st.text_input("Paste Gemini API Key", type="password", value=st.session_state.user_gemini_key)
             if st.button("Activate Gemini AI"):
                 st.session_state.user_gemini_key = k_in.strip()
+                st.session_state.gemini_route_cache = {}
                 st.rerun()
 
     portfolio, _ = fetch_repo_json("portfolio.json")
@@ -826,7 +878,7 @@ def page_ai_chat():
     final_q = qp or user_msg
     if final_q:
         st.session_state.chat_history.append({"role": "user", "content": final_q})
-        with st.spinner("Thinking with live market & portfolio data..."):
+        with st.spinner("Thinking (max 15s)..."):
             ans, engine_lbl = ask_quant_ai(final_q, selected_trade, portfolio, plan, st.session_state.chat_history, nse_df)
         st.session_state.chat_history.append({"role": "assistant", "content": f"{ans}\n\n*— {engine_lbl}*"})
         st.rerun()
