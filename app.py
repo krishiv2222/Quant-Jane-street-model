@@ -521,55 +521,65 @@ def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df
     stock_snap = detect_stock_in_question(question, nse_df)
     api_key = get_active_gemini_key()
 
-    if HAS_GENAI and api_key:
-        try:
-            client = genai.Client(api_key=api_key)
-            context_blob = {
-                "current_ist_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
-                "desk_last_run": (portfolio or {}).get("last_run"),
-                "starting_cash_inr": (portfolio or {}).get("starting_cash", 10_000_000.0),
-                "cash_inr": (portfolio or {}).get("cash"),
-                "holdings": {k: v for k, v in (portfolio or {}).get("holdings", {}).items() if v > 0},
-                "avg_buy": (portfolio or {}).get("avg_buy", {}),
-                "asset_class": (portfolio or {}).get("asset_class", {}),
-                "stop_prices": (portfolio or {}).get("stop_price", {}),
-                "target_prices": (portfolio or {}).get("target_price", {}),
-                "risk_metrics": (portfolio or {}).get("risk_metrics", {}),
-                "circuit_breaker": (portfolio or {}).get("circuit_breaker", False),
-                "recent_trades": (portfolio or {}).get("trades", [])[-15:],
-                "todays_ai_picks": (plan or {}).get("picks", {}),
-            }
-            if selected_trade is not None:
-                context_blob["user_focused_trade"] = selected_trade
-            if stock_snap is not None:
-                context_blob["live_stock_lookup"] = stock_snap
+    if not HAS_GENAI:
+        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
+        return fb, "Built-In Quant Engine (Add 'google-genai' to requirements.txt)"
 
-            recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:500]}" for m in chat_history[-8:])
-            prompt = (
-                "You are an expert Chief Investment Officer & Quantitative AI Assistant inside the user's "
-                "₹1 Crore educational multi-asset virtual paper-trading platform.\n"
-                "RULES:\n"
-                "1. Answer the user's EXACT question directly and thoroughly (general finance, strategy, macro, math, mutual funds, live stocks, portfolio, or trades).\n"
-                "2. Do NOT lock onto a specific trade unless the user asks about it.\n"
-                "3. Cite exact live numbers from LIVE DESK DATA or LIVE STOCK LOOKUP whenever relevant.\n"
-                "4. Be candid: never promise guaranteed profits.\n\n"
-                f"LIVE DESK DATA:\n{json.dumps(context_blob, default=str)}\n\n"
-                f"CONVERSATION HISTORY:\n{recent_msgs}\n\n"
-                f"USER QUESTION: {question}"
-            )
-            for model_id in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-                try:
-                    resp = client.models.generate_content(model=model_id, contents=prompt)
-                    if resp and resp.text:
-                        return resp.text, f"Gemini AI ({model_id})"
-                except Exception:
-                    continue
-        except Exception:
-            pass
+    if api_key:
+        context_blob = {
+            "current_ist_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
+            "desk_last_run": (portfolio or {}).get("last_run"),
+            "starting_cash_inr": (portfolio or {}).get("starting_cash", 10_000_000.0),
+            "cash_inr": (portfolio or {}).get("cash"),
+            "holdings": {k: v for k, v in (portfolio or {}).get("holdings", {}).items() if v > 0},
+            "avg_buy": (portfolio or {}).get("avg_buy", {}),
+            "asset_class": (portfolio or {}).get("asset_class", {}),
+            "stop_prices": (portfolio or {}).get("stop_price", {}),
+            "target_prices": (portfolio or {}).get("target_price", {}),
+            "risk_metrics": (portfolio or {}).get("risk_metrics", {}),
+            "circuit_breaker": (portfolio or {}).get("circuit_breaker", False),
+            "recent_trades": (portfolio or {}).get("trades", [])[-15:],
+            "todays_ai_picks": (plan or {}).get("picks", {}),
+        }
+        if selected_trade is not None:
+            context_blob["user_focused_trade"] = selected_trade
+        if stock_snap is not None:
+            context_blob["live_stock_lookup"] = stock_snap
 
-    return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap), "Built-In Quant Engine"
+        recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:500]}" for m in chat_history[-8:])
+        prompt = (
+            "You are an expert Chief Investment Officer & Quantitative AI Assistant inside the user's "
+            "₹1 Crore educational multi-asset virtual paper-trading platform.\n"
+            "RULES:\n"
+            "1. Answer the user's EXACT question directly and thoroughly.\n"
+            "2. Do NOT lock onto a specific trade unless the user asks about it.\n"
+            "3. Cite exact live numbers from LIVE DESK DATA or LIVE STOCK LOOKUP whenever relevant.\n"
+            "4. Be candid: never promise guaranteed profits.\n\n"
+            f"LIVE DESK DATA:\n{json.dumps(context_blob, default=str)}\n\n"
+            f"CONVERSATION HISTORY:\n{recent_msgs}\n\n"
+            f"USER QUESTION: {question}"
+        )
 
+        # AQ. keys use Vertex AI mode; AIza keys use standard Gemini API mode
+        modes = [True, False] if api_key.startswith("AQ.") else [False, True]
+        last_err = ""
+        for use_vertex in modes:
+            try:
+                client = genai.Client(vertexai=use_vertex, api_key=api_key)
+                for model_id in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+                    try:
+                        resp = client.models.generate_content(model=model_id, contents=prompt)
+                        if resp and resp.text:
+                            return resp.text, f"Gemini AI ({model_id})"
+                    except Exception as e:
+                        last_err = str(e)
+            except Exception as e:
+                last_err = str(e)
 
+        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
+        return fb, f"Built-In Fallback (API Error: {last_err[:140]})"
+
+    return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap), "Built-In Quant Engine (No API Key)"
 # ==============================================================================
 # 4. PAGES (ONE CLEAN PAGE PER FEATURE)
 # ==============================================================================
