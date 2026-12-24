@@ -4,7 +4,7 @@ on:
   schedule:
     # Runs every 30 min during NSE hours (04:00-09:30 UTC = 9:30 AM-3:00 PM IST, Mon-Fri)
     - cron: '0,30 4-9 * * 1-5'
-    # Final pre-close check at 09:45 UTC (3:15 PM IST)
+    # Final pre-close run at 09:45 UTC (3:15 PM IST, Mon-Fri)
     - cron: '45 9 * * 1-5'
   workflow_dispatch:
 
@@ -38,6 +38,10 @@ jobs:
         run: |
           git config --global user.name "Quant Paper Bot"
           git config --global user.email "bot@users.noreply.github.com"
-          git add portfolio.json daily_plan.json
-          git diff --staged --quiet || git commit -m "Intraday bot update $(date -u +'%Y-%m-%d %H:%M UTC')"
-          git push
+          for f in portfolio.json daily_plan.json; do
+            [ -f "$f" ] && git add "$f"
+          done
+          if ! git diff --staged --quiet; then
+            git commit -m "Intraday bot update $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
