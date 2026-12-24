@@ -33,12 +33,12 @@
     "LIQUIDCASE.NS": "Money Market"
   },
   "peak_price": {
-    "LAURUSLABS.NS": 2909.0,
-    "DIVISLAB.NS": 12875.0
+    "LAURUSLABS.NS": 2923.0,
+    "DIVISLAB.NS": 12943.0
   },
   "stop_price": {
-    "LAURUSLABS.NS": 2731.98,
-    "DIVISLAB.NS": 12324.14
+    "LAURUSLABS.NS": 2745.98,
+    "DIVISLAB.NS": 12392.14
   },
   "target_price": {
     "LAURUSLABS.NS": 3218.78,
@@ -123,9 +123,9 @@
   "equity_history": [
     {
       "date": "2026-12-24",
-      "total_value": 9991588.7,
+      "total_value": 10002045.66,
       "cash": 499682.49,
-      "pnl": -8411.3
+      "pnl": 2045.66
     }
   ],
   "latest_signals": {
@@ -269,16 +269,16 @@
   },
   "risk_metrics": {
     "var_95_pct": -0.7,
-    "var_95_inr": 69577.0,
+    "var_95_inr": 69813.0,
     "cvar_95_pct": -1.26,
-    "cvar_95_inr": 125519.0,
-    "ann_vol_pct": 8.78,
-    "sharpe": 1.79,
-    "sortino": 2.45,
+    "cvar_95_inr": 125822.0,
+    "ann_vol_pct": 8.8,
+    "sharpe": 1.8,
+    "sortino": 2.47,
     "beta_nifty": 0.34
   },
-  "peak_portfolio_value": 10000000.0,
+  "peak_portfolio_value": 10002045.65968062,
   "circuit_breaker": false,
-  "last_daily_summary_date": "",
-  "last_run": "2026-12-24 13:34 IST"
+  "last_daily_summary_date": "2026-12-24",
+  "last_run": "2026-12-24 17:31 IST"
 }
