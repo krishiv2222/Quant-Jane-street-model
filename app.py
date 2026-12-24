@@ -94,7 +94,7 @@ CHAT_STOPWORDS = {
     "ABOUT", "EXPLAIN", "TELL", "GIVE", "SHOW", "CHECK", "SHOULD", "WOULD", "COULD", "VAR", "CVAR", "RSI",
     "EMA", "SMA", "ATR", "VWAP", "BETA", "SHARPE", "KELLY", "NIFTY", "SENSEX", "INDIA", "INDIAN", "MUTUAL",
     "MONEY", "BOND", "BONDS", "CRORE", "LAKH", "PORTFOLIO", "STRATEGY", "PATTERN", "PATTERNS", "HIGH", "LOW",
-    "COMPARE", "PLATFORM", "PLATFORMS",
+    "COMPARE", "PLATFORM", "PLATFORMS", "VS", "VERSUS",
 }
 
 FINANCE_GLOSSARY = {
@@ -122,7 +122,6 @@ for key, default in [
 # 2. TIMEOUT HELPER, DATA LOADERS & LIVE GITHUB SYNC
 # ==============================================================================
 def run_with_timeout(fn, timeout_sec):
-    """Runs fn in a background thread and breaks out cleanly on timeout without hanging."""
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     fut = ex.submit(fn)
     try:
@@ -315,7 +314,7 @@ def load_mf_history(scheme_code):
 
 
 # ==============================================================================
-# 3. FAST AI CHAT ENGINE (CACHED MODEL DISCOVERY + HARD TIMEOUT)
+# 3. FAST AI CHAT ENGINE (LITE-FIRST MODEL ROUTING + MULTI-STOCK LOOKUP)
 # ==============================================================================
 def get_active_gemini_key():
     key = st.session_state.get("user_gemini_key", "").strip()
@@ -329,78 +328,70 @@ def get_active_gemini_key():
     return os.getenv("GEMINI_API_KEY", "").strip()
 
 
-def detect_stock_in_question(question, nse_df):
+def detect_stocks_in_question(question, nse_df):
+    """Detects up to 2 stocks mentioned in a question (e.g. 'Infosys vs Jio') and fetches live snapshots."""
     q_up = question.upper()
-    ticker_found = None
+    found_tickers = []
 
-    m = re.search(r"\b([A-Z0-9&-]{2,15}\.(?:NS|BO))\b", q_up)
-    if m:
-        ticker_found = m.group(1)
+    for m in re.findall(r"\b([A-Z0-9&-]{2,15}\.(?:NS|BO))\b", q_up):
+        if m not in found_tickers:
+            found_tickers.append(m)
 
-    if not ticker_found:
-        tokens = re.findall(r"\b[A-Z0-9&-]{2,15}\b", q_up)
-        nse_syms = set(nse_df["SYMBOL"].str.upper().tolist()) if nse_df is not None and not nse_df.empty else set()
-        for tok in tokens:
-            if tok in CHAT_STOPWORDS:
-                continue
-            if tok in COMMON_US_TICKERS:
-                ticker_found = tok
-                break
-            if len(tok) >= 3 and tok in nse_syms:
-                ticker_found = f"{tok}.NS"
-                break
-
-    if not ticker_found:
-        aliases = {
-            "RELIANCE": "RELIANCE.NS", "JIO": "RELIANCE.NS", "HDFC": "HDFCBANK.NS",
-            "ICICI": "ICICIBANK.NS", "INFOSYS": "INFY.NS", "TATA MOTORS": "TATAMOTORS.NS",
-            "TATA STEEL": "TATASTEEL.NS", "AIRTEL": "BHARTIARTL.NS", "BAJAJ FINANCE": "BAJFINANCE.NS",
-            "STATE BANK": "SBIN.NS", "SBI": "SBIN.NS", "APPLE": "AAPL", "NVIDIA": "NVDA", "TESLA": "TSLA",
-        }
-        for name, sym in aliases.items():
-            if name in q_up:
-                ticker_found = sym
-                break
-
-    if not ticker_found:
-        return None
-
-    df = load_ohlcv(ticker_found, "6mo")
-    if df.empty or len(df) < 10:
-        return None
-
-    c = df["Close"].astype(float)
-    last_p = float(c.iloc[-1])
-    prev_p = float(c.iloc[-2]) if len(c) >= 2 else last_p
-    chg_1d = ((last_p - prev_p) / prev_p) * 100 if prev_p else 0.0
-    p_1m = float(c.iloc[-22]) if len(c) >= 22 else float(c.iloc[0])
-    chg_1m = ((last_p - p_1m) / p_1m) * 100 if p_1m else 0.0
-
-    sma20 = float(c.rolling(20).mean().iloc[-1]) if len(c) >= 20 else last_p
-    sma50 = float(c.rolling(50).mean().iloc[-1]) if len(c) >= 50 else sma20
-    d = c.diff()
-    gain = d.clip(lower=0).rolling(14).mean()
-    loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
-    rsi = float((100 - (100 / (1 + (gain / loss)))).iloc[-1])
-    trend = "UPTREND" if sma20 > sma50 * 1.005 else ("DOWNTREND" if sma20 < sma50 * 0.995 else "SIDEWAYS")
-    arts, news_sc = fetch_daily_news(f"{ticker_found.replace('.NS', '')} stock", max_items=3)
-
-    return {
-        "ticker": ticker_found,
-        "currency": "₹" if ticker_found.endswith((".NS", ".BO")) else "$",
-        "price": round(last_p, 2),
-        "chg_1d": round(chg_1d, 2),
-        "chg_1m": round(chg_1m, 2),
-        "rsi_14": round(rsi, 1) if not np.isnan(rsi) else 50.0,
-        "sma20": round(sma20, 2),
-        "sma50": round(sma50, 2),
-        "trend": trend,
-        "news_score": round(news_sc, 2),
-        "top_headline": arts[0]["title"] if arts else "No recent headlines",
+    aliases = {
+        "INFOSYS": "INFY.NS", "RELIANCE": "RELIANCE.NS", "JIO": "RELIANCE.NS",
+        "HDFC": "HDFCBANK.NS", "ICICI": "ICICIBANK.NS", "TATA MOTORS": "TATAMOTORS.NS",
+        "TATA STEEL": "TATASTEEL.NS", "AIRTEL": "BHARTIARTL.NS", "BAJAJ FINANCE": "BAJFINANCE.NS",
+        "STATE BANK": "SBIN.NS", "SBI": "SBIN.NS", "APPLE": "AAPL", "NVIDIA": "NVDA", "TESLA": "TSLA",
     }
+    for name, sym in aliases.items():
+        if name in q_up and sym not in found_tickers:
+            found_tickers.append(sym)
+
+    tokens = re.findall(r"\b[A-Z0-9&-]{2,15}\b", q_up)
+    nse_syms = set(nse_df["SYMBOL"].str.upper().tolist()) if nse_df is not None and not nse_df.empty else set()
+    for tok in tokens:
+        if tok in CHAT_STOPWORDS:
+            continue
+        if tok in COMMON_US_TICKERS and tok not in found_tickers:
+            found_tickers.append(tok)
+        elif len(tok) >= 3 and tok in nse_syms and f"{tok}.NS" not in found_tickers:
+            found_tickers.append(f"{tok}.NS")
+        if len(found_tickers) >= 2:
+            break
+
+    snaps = []
+    for ticker in found_tickers[:2]:
+        df = load_ohlcv(ticker, "3mo")
+        if df.empty or len(df) < 10:
+            continue
+        c = df["Close"].astype(float)
+        last_p = float(c.iloc[-1])
+        prev_p = float(c.iloc[-2]) if len(c) >= 2 else last_p
+        chg_1d = ((last_p - prev_p) / prev_p) * 100 if prev_p else 0.0
+        p_1m = float(c.iloc[-22]) if len(c) >= 22 else float(c.iloc[0])
+        chg_1m = ((last_p - p_1m) / p_1m) * 100 if p_1m else 0.0
+        sma20 = float(c.rolling(20).mean().iloc[-1]) if len(c) >= 20 else last_p
+        sma50 = float(c.rolling(50).mean().iloc[-1]) if len(c) >= 50 else sma20
+        d = c.diff()
+        gain = d.clip(lower=0).rolling(14).mean()
+        loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
+        rsi = float((100 - (100 / (1 + (gain / loss)))).iloc[-1])
+        trend = "UPTREND" if sma20 > sma50 * 1.005 else ("DOWNTREND" if sma20 < sma50 * 0.995 else "SIDEWAYS")
+        snaps.append({
+            "ticker": ticker,
+            "currency": "₹" if ticker.endswith((".NS", ".BO")) else "$",
+            "price": round(last_p, 2),
+            "chg_1d": round(chg_1d, 2),
+            "chg_1m": round(chg_1m, 2),
+            "rsi_14": round(rsi, 1) if not np.isnan(rsi) else 50.0,
+            "sma20": round(sma20, 2),
+            "sma50": round(sma50, 2),
+            "trend": trend,
+        })
+    return snaps
 
 
-def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap):
+def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps):
     q = question.lower().strip()
     trades = (portfolio or {}).get("trades", [])
     picks = (plan or {}).get("picks", {})
@@ -412,20 +403,21 @@ def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_s
             if kw in q and not any(w in q for w in ["my portfolio", "my risk", "this trade"]):
                 return definition
 
-    if stock_snap and not any(w in q for w in ["why did you", "exit plan", "how did you calculate"]):
-        cur = stock_snap["currency"]
-        rsi_v = stock_snap["rsi_14"]
-        rsi_lbl = "Overbought" if rsi_v >= 70 else ("Oversold" if rsi_v <= 30 else "Neutral")
-        held_qty = holdings.get(stock_snap["ticker"], 0)
-        held_line = f"\n- **Your Desk Position:** Holding **{held_qty} shares**." if held_qty > 0 else "\n- **Your Desk Position:** Not currently held."
-        return (
-            f"### Live Quant Snapshot: **{stock_snap['ticker']}**\n"
-            f"- **Latest Price:** **{cur}{stock_snap['price']:,.2f}** (1D: `{stock_snap['chg_1d']:+.2f}%` | 1M: `{stock_snap['chg_1m']:+.2f}%`)\n"
-            f"- **Trend:** **{stock_snap['trend']}** (SMA20: {cur}{stock_snap['sma20']:,.2f} | SMA50: {cur}{stock_snap['sma50']:,.2f})\n"
-            f"- **Momentum:** RSI(14) is **{rsi_v}** ({rsi_lbl})\n"
-            f"- **News Sentiment:** `{stock_snap['news_score']:+.2f}` — *{stock_snap['top_headline']}*"
-            f"{held_line}"
-        )
+    if stock_snaps and not any(w in q for w in ["why did you", "exit plan", "how did you calculate"]):
+        blocks = []
+        for s in stock_snaps:
+            cur = s["currency"]
+            rsi_v = s["rsi_14"]
+            rsi_lbl = "Overbought" if rsi_v >= 70 else ("Oversold" if rsi_v <= 30 else "Neutral")
+            held_qty = holdings.get(s["ticker"], 0)
+            held_line = f"Holding **{held_qty} shares**" if held_qty > 0 else "Not currently held"
+            blocks.append(
+                f"### Live Quant Snapshot: **{s['ticker']}**\n"
+                f"- **Price:** **{cur}{s['price']:,.2f}** (1D: `{s['chg_1d']:+.2f}%` | 1M: `{s['chg_1m']:+.2f}%`)\n"
+                f"- **Trend:** **{s['trend']}** (SMA20: {cur}{s['sma20']:,.2f} | SMA50: {cur}{s['sma50']:,.2f})\n"
+                f"- **Momentum:** RSI(14) **{rsi_v}** ({rsi_lbl}) | **Desk:** {held_line}"
+            )
+        return "\n\n".join(blocks)
 
     if any(w in q for w in ["nifty", "sensex", "market today", "vix", "bank nifty", "how is the market"]):
         idx_map = {"NIFTY 50": "^NSEI", "SENSEX": "^BSESN", "BANK NIFTY": "^NSEBANK", "INDIA VIX": "^INDIAVIX", "GOLD ETF": "GOLDBEES.NS"}
@@ -524,19 +516,19 @@ def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_s
 
     return (
         "Running in **Built-In Quant Mode**. I can immediately answer:\n"
-        "- **Any live stock:** *\"How is RELIANCE doing?\"* or *\"Analyze NVDA\"*\n"
+        "- **Any live stock:** *\"How is RELIANCE doing?\"* or *\"Infosys vs Jio\"*\n"
         "- **Your ₹1 Crore desk:** *\"Portfolio summary\"*, *\"Check VaR and risk\"*, *\"Mutual funds allocation\"*\n"
         "- **Market & concepts:** *\"How is Nifty today?\"*, *\"Today's top AI picks\"*, *\"Explain Quarter-Kelly\"*"
     )
 
 
 def discover_fast_models(api_key, use_vertex):
-    """Quickly discovers active Flash models on the user's key (capped to 6s)."""
+    """Discovers active Gemini text models, prioritizing fastest Flash-Lite models first to avoid 503/timeouts."""
     def _scan():
         client = genai.Client(vertexai=use_vertex, api_key=api_key)
         found = []
         for idx, m in enumerate(client.models.list()):
-            if idx >= 60:
+            if idx >= 80:
                 break
             name = getattr(m, "name", "").replace("models/", "")
             actions = getattr(m, "supported_actions", []) or []
@@ -544,13 +536,19 @@ def discover_fast_models(api_key, use_vertex):
                 continue
             if actions and "generateContent" not in actions:
                 continue
-            skip = ("image", "tts", "live", "embedding", "transcribe", "omni", "audio", "vision", "2.0", "1.5", "1.0", "robotics", "computer")
+            skip = (
+                "image", "tts", "live", "embedding", "transcribe", "omni", "audio",
+                "vision", "2.0", "1.5", "1.0", "robotics", "computer", "imagen", "veo",
+            )
             if any(s in name.lower() for s in skip):
                 continue
             found.append(name)
-        flash = sorted([x for x in found if "flash" in x.lower()], reverse=True)
-        other = sorted([x for x in found if "flash" not in x.lower()], reverse=True)
-        return (flash + other)[:3]
+
+        lite = sorted([x for x in found if "lite" in x.lower()], reverse=True)
+        flash = sorted([x for x in found if "flash" in x.lower() and "lite" not in x.lower()], reverse=True)
+        other = sorted([x for x in found if "flash" not in x.lower() and "lite" not in x.lower()], reverse=True)
+        ordered = lite + flash + other
+        return list(dict.fromkeys(ordered))[:6]
 
     try:
         discovered = run_with_timeout(_scan, timeout_sec=6)
@@ -558,97 +556,92 @@ def discover_fast_models(api_key, use_vertex):
             return discovered
     except Exception:
         pass
-    return ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    return ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
 
 
-def call_gemini_once(api_key, use_vertex, model_id, prompt):
+def call_gemini_once(api_key, use_vertex, model_id, prompt, timeout_sec=20):
     def _go():
         client = genai.Client(vertexai=use_vertex, api_key=api_key)
         resp = client.models.generate_content(model=model_id, contents=prompt)
         return resp.text if resp and resp.text else None
 
-    return run_with_timeout(_go, timeout_sec=15)
+    return run_with_timeout(_go, timeout_sec=timeout_sec)
 
 
 def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df):
     try:
-        stock_snap = run_with_timeout(lambda: detect_stock_in_question(question, nse_df), timeout_sec=5)
+        stock_snaps = run_with_timeout(lambda: detect_stocks_in_question(question, nse_df), timeout_sec=5)
     except Exception:
-        stock_snap = None
+        stock_snaps = []
 
     api_key = get_active_gemini_key()
     if not HAS_GENAI:
-        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
+        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps)
         return fb, "Built-In Quant Engine (Add 'google-genai' to requirements.txt)"
 
     if api_key:
         context_blob = {
-            "current_ist_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
-            "desk_last_run": (portfolio or {}).get("last_run"),
-            "starting_cash_inr": (portfolio or {}).get("starting_cash", 10_000_000.0),
-            "cash_inr": (portfolio or {}).get("cash"),
+            "ist_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
+            "cash_inr": round(float((portfolio or {}).get("cash", 0.0)), 2),
             "holdings": {k: v for k, v in (portfolio or {}).get("holdings", {}).items() if v > 0},
-            "avg_buy": (portfolio or {}).get("avg_buy", {}),
             "asset_class": (portfolio or {}).get("asset_class", {}),
-            "stop_prices": (portfolio or {}).get("stop_price", {}),
-            "target_prices": (portfolio or {}).get("target_price", {}),
             "risk_metrics": (portfolio or {}).get("risk_metrics", {}),
             "circuit_breaker": (portfolio or {}).get("circuit_breaker", False),
-            "recent_trades": (portfolio or {}).get("trades", [])[-12:],
-            "todays_ai_picks": (plan or {}).get("picks", {}),
+            "recent_trades": (portfolio or {}).get("trades", [])[-6:],
+            "todays_picks_count": len((plan or {}).get("picks", {})),
         }
         if selected_trade is not None:
-            context_blob["user_focused_trade"] = selected_trade
-        if stock_snap is not None:
-            context_blob["live_stock_lookup"] = stock_snap
+            context_blob["focused_trade"] = selected_trade
+        if stock_snaps:
+            context_blob["live_stocks"] = stock_snaps
 
-        recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:400]}" for m in chat_history[-6:])
+        recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:300]}" for m in chat_history[-4:])
         prompt = (
-            "You are an expert Chief Investment Officer & Quantitative AI Assistant inside the user's "
-            "₹1 Crore educational multi-asset virtual paper-trading platform.\n"
-            "RULES:\n"
-            "1. Answer the user's EXACT question directly and clearly.\n"
-            "2. Do NOT lock onto a specific trade unless the user asks about it.\n"
-            "3. Cite exact live numbers from LIVE DESK DATA or LIVE STOCK LOOKUP whenever relevant.\n"
-            "4. Be candid: never promise guaranteed profits.\n\n"
-            f"LIVE DESK DATA:\n{json.dumps(context_blob, default=str)}\n\n"
-            f"CONVERSATION HISTORY:\n{recent_msgs}\n\n"
-            f"USER QUESTION: {question}"
+            "You are the Chief Investment Officer & Quant AI inside a ₹1 Crore educational multi-asset virtual trading desk.\n"
+            "Rules: Answer the user's exact question directly, concisely (under 220 words unless asked for detail), and use live numbers from DATA when relevant. "
+            "If comparing companies (like Infosys vs Jio Platforms / Reliance), compare business model, growth, valuation/risk, and live price data cleanly. Never promise guaranteed profits.\n\n"
+            f"DATA: {json.dumps(context_blob, default=str)}\n"
+            f"CHAT: {recent_msgs}\n"
+            f"QUESTION: {question}"
         )
 
         key_sig = api_key[-8:]
         route_cache = st.session_state.gemini_route_cache
 
-        # Fast path: reuse already-verified (use_vertex, model_id) in 1 single call
         if key_sig in route_cache:
             cached_v, cached_m = route_cache[key_sig]
             try:
-                text = call_gemini_once(api_key, cached_v, cached_m, prompt)
+                text = call_gemini_once(api_key, cached_v, cached_m, prompt, timeout_sec=20)
                 if text:
                     return text, f"Gemini AI ({cached_m})"
             except Exception:
                 route_cache.pop(key_sig, None)
 
-        # Discovery path (runs ONCE per key, tries at most 3 models total)
         errors = []
         for use_vertex in [False, True]:
             models = discover_fast_models(api_key, use_vertex)
-            for model_id in models[:2]:
+            tried_any = False
+            for model_id in models[:5]:
+                tried_any = True
+                t_out = 12 if "lite" in model_id.lower() else 20
                 try:
-                    text = call_gemini_once(api_key, use_vertex, model_id, prompt)
+                    text = call_gemini_once(api_key, use_vertex, model_id, prompt, timeout_sec=t_out)
                     if text:
                         route_cache[key_sig] = (use_vertex, model_id)
                         return text, f"Gemini AI ({model_id})"
                 except concurrent.futures.TimeoutError:
-                    errors.append(f"{model_id}: timed out (15s)")
+                    errors.append(f"{model_id}: timeout")
                 except Exception as e:
-                    errors.append(f"{model_id}: {str(e)[:90]}")
+                    short_e = str(e).split("\n")[0][:75]
+                    errors.append(f"{model_id}: {short_e}")
+            if tried_any and not use_vertex and any("503" in e or "timeout" in e for e in errors):
+                break
 
-        err_summary = " | ".join(errors[:2]) or "Unknown API error"
-        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap)
+        err_summary = " | ".join(errors[:3]) or "API busy"
+        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps)
         return fb, f"Built-In Fallback ({err_summary})"
 
-    return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snap), "Built-In Quant Engine (No API Key)"
+    return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps), "Built-In Quant Engine (No API Key)"
 
 
 # ==============================================================================
@@ -874,11 +867,11 @@ def page_ai_chat():
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
 
-    user_msg = st.chat_input("Ask ANYTHING — e.g. 'Compare Infosys and Jio', 'Explain Sharpe ratio', 'Portfolio summary'")
+    user_msg = st.chat_input("Ask ANYTHING — e.g. 'Infosys vs Jio platform', 'Explain Sharpe ratio', 'Portfolio summary'")
     final_q = qp or user_msg
     if final_q:
         st.session_state.chat_history.append({"role": "user", "content": final_q})
-        with st.spinner("Thinking (max 15s)..."):
+        with st.spinner("Connecting to fast Gemini AI..."):
             ans, engine_lbl = ask_quant_ai(final_q, selected_trade, portfolio, plan, st.session_state.chat_history, nse_df)
         st.session_state.chat_history.append({"role": "assistant", "content": f"{ans}\n\n*— {engine_lbl}*"})
         st.rerun()
