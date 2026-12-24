@@ -1,119 +1,284 @@
 {
-  "starting_cash": 100000.0,
-  "cash": 12478.954778205865,
+  "schema_version": "institutional_1cr_v1",
+  "starting_cash": 10000000.0,
+  "cash": 499682.4906201912,
   "holdings": {
-    "NIFTYBEES.NS": 62,
-    "GOLDBEES.NS": 178,
-    "RELIANCE.NS": 14,
-    "TCS.NS": 3,
-    "HDFCBANK.NS": 10,
-    "ICICIBANK.NS": 11
+    "MF:NIFTY50_IDX": 3892.968,
+    "MF:PARAG_FLEXI": 6228.945,
+    "LTGILTBEES.NS": 33394,
+    "GOLDBEES.NS": 6789,
+    "SILVERBEES.NS": 2125,
+    "LAURUSLABS.NS": 412,
+    "DIVISLAB.NS": 87,
+    "LIQUIDCASE.NS": 32944
   },
   "avg_buy": {
-    "NIFTYBEES.NS": 290.8856872253418,
-    "GOLDBEES.NS": 101.421901638031,
-    "RELIANCE.NS": 1236.8525000000002,
-    "TCS.NS": 2536.7995,
-    "HDFCBANK.NS": 865.9970622253419,
-    "ICICIBANK.NS": 1622.43
+    "MF:NIFTY50_IDX": 179.81139326087452,
+    "MF:PARAG_FLEXI": 96.32449796875716,
+    "LTGILTBEES.NS": 29.94484961795807,
+    "GOLDBEES.NS": 103.09441244506837,
+    "SILVERBEES.NS": 141.1113438873291,
+    "LAURUSLABS.NS": 2913.3635000000004,
+    "DIVISLAB.NS": 12894.3125,
+    "LIQUIDCASE.NS": 117.72883316802978
+  },
+  "asset_class": {
+    "MF:NIFTY50_IDX": "Mutual Fund",
+    "MF:PARAG_FLEXI": "Mutual Fund",
+    "LTGILTBEES.NS": "Govt Bond",
+    "GOLDBEES.NS": "Commodity Hedge",
+    "SILVERBEES.NS": "Commodity Hedge",
+    "LAURUSLABS.NS": "Equity",
+    "DIVISLAB.NS": "Equity",
+    "LIQUIDCASE.NS": "Money Market"
   },
   "peak_price": {
-    "NIFTYBEES.NS": 290.45001220703125,
-    "GOLDBEES.NS": 101.2699966430664,
-    "RELIANCE.NS": 1235.0,
-    "TCS.NS": 2533.0,
-    "HDFCBANK.NS": 864.7000122070312,
-    "ICICIBANK.NS": 1620.0
+    "LAURUSLABS.NS": 2909.0,
+    "DIVISLAB.NS": 12875.0
+  },
+  "stop_price": {
+    "LAURUSLABS.NS": 2731.98,
+    "DIVISLAB.NS": 12324.14
+  },
+  "target_price": {
+    "LAURUSLABS.NS": 3218.78,
+    "DIVISLAB.NS": 13839.0
+  },
+  "mf_schemes": {
+    "MF:NIFTY50_IDX": {
+      "code": "120716",
+      "name": "UTI Nifty 50 Index Fund - Direct Plan - Growth"
+    },
+    "MF:PARAG_FLEXI": {
+      "code": "122639",
+      "name": "Parag Parikh Flexi Cap Fund - Direct Plan - Growth"
+    }
   },
   "trades": [
     {
-      "Time": "2026-12-24 01:55 IST",
-      "Action": "AUTO BUY",
-      "Asset": "NIFTYBEES.NS",
-      "Qty": 62,
-      "Price (\u20b9)": 290.45
+      "Time": "2026-12-24 13:34 IST",
+      "Action": "MF BUY",
+      "Asset": "MF:NIFTY50_IDX",
+      "Qty": 3892.968,
+      "Price (\u20b9)": 179.81,
+      "Reason": "Core Mutual Fund Allocation (7% target) | Real AMFI NAV Rs 179.81"
     },
     {
-      "Time": "2026-12-24 01:55 IST",
-      "Action": "AUTO BUY",
+      "Time": "2026-12-24 13:34 IST",
+      "Action": "MF BUY",
+      "Asset": "MF:PARAG_FLEXI",
+      "Qty": 6228.945,
+      "Price (\u20b9)": 96.32,
+      "Reason": "Core Mutual Fund Allocation (6% target) | Real AMFI NAV Rs 96.32"
+    },
+    {
+      "Time": "2026-12-24 13:34 IST",
+      "Action": "CORE BUY",
+      "Asset": "LTGILTBEES.NS",
+      "Qty": 33394,
+      "Price (\u20b9)": 29.9,
+      "Reason": "Institutional Govt Bond Core (10% target for drawdown protection)"
+    },
+    {
+      "Time": "2026-12-24 13:34 IST",
+      "Action": "CORE BUY",
       "Asset": "GOLDBEES.NS",
-      "Qty": 178,
-      "Price (\u20b9)": 101.27
+      "Qty": 6789,
+      "Price (\u20b9)": 102.94,
+      "Reason": "Institutional Commodity Hedge Core (7% target for drawdown protection)"
     },
     {
-      "Time": "2026-12-24 01:55 IST",
-      "Action": "AUTO BUY",
-      "Asset": "RELIANCE.NS",
-      "Qty": 14,
-      "Price (\u20b9)": 1235.0
+      "Time": "2026-12-24 13:34 IST",
+      "Action": "CORE BUY",
+      "Asset": "SILVERBEES.NS",
+      "Qty": 2125,
+      "Price (\u20b9)": 140.9,
+      "Reason": "Institutional Commodity Hedge Core (3% target for drawdown protection)"
     },
     {
-      "Time": "2026-12-24 01:55 IST",
+      "Time": "2026-12-24 13:34 IST",
       "Action": "AUTO BUY",
-      "Asset": "TCS.NS",
-      "Qty": 3,
-      "Price (\u20b9)": 2533.0
+      "Asset": "LAURUSLABS.NS",
+      "Qty": 412,
+      "Price (\u20b9)": 2909.0,
+      "Reason": "AI 68.0/100 | Kelly 12.0% | Patterns: 20D Donchian Breakout, Golden Trend | Stop Rs 2731.98 | Target Rs 3218.78"
     },
     {
-      "Time": "2026-12-24 01:55 IST",
+      "Time": "2026-12-24 13:34 IST",
       "Action": "AUTO BUY",
-      "Asset": "HDFCBANK.NS",
-      "Qty": 10,
-      "Price (\u20b9)": 864.7
+      "Asset": "DIVISLAB.NS",
+      "Qty": 87,
+      "Price (\u20b9)": 12875.0,
+      "Reason": "AI 64.9/100 | Kelly 11.22% | Patterns: Golden Trend | Stop Rs 12324.14 | Target Rs 13839.0"
     },
     {
-      "Time": "2026-12-24 01:55 IST",
-      "Action": "AUTO BUY",
-      "Asset": "ICICIBANK.NS",
-      "Qty": 11,
-      "Price (\u20b9)": 1620.0
+      "Time": "2026-12-24 13:34 IST",
+      "Action": "MM SWEEP",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 32944,
+      "Price (\u20b9)": 117.67,
+      "Reason": "Treasury Cash Sweep into Overnight Money Market (LIQUIDCASE.NS)"
     }
   ],
   "equity_history": [
     {
       "date": "2026-12-24",
-      "total_value": 99868.92,
-      "cash": 12478.95,
-      "pnl": -131.08
+      "total_value": 9991588.7,
+      "cash": 499682.49,
+      "pnl": -8411.3
     }
   ],
   "latest_signals": {
-    "NIFTYBEES.NS": {
-      "price": 290.45001220703125,
-      "signal": "BULLISH",
-      "ai_prob": 63.9,
-      "news": 0.46
+    "BOSCHLTD.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 74.7,
+      "news": 0.49,
+      "composite": 71.8,
+      "kelly_weight": 12.0,
+      "daily_atr": 134.68,
+      "patterns": [
+        "Golden Trend"
+      ]
     },
-    "GOLDBEES.NS": {
-      "price": 101.2699966430664,
-      "signal": "BULLISH",
-      "ai_prob": 64.9,
-      "news": -0.04
+    "LAURUSLABS.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 74.1,
+      "news": 0.04,
+      "composite": 68.0,
+      "kelly_weight": 12.0,
+      "daily_atr": 88.51,
+      "patterns": [
+        "20D Donchian Breakout",
+        "Golden Trend"
+      ]
     },
-    "RELIANCE.NS": {
-      "price": 1235.0,
-      "signal": "BULLISH",
-      "ai_prob": 63.1,
-      "news": 0.25
+    "HAL.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 50.0,
+      "news": 0.35,
+      "composite": 55.2,
+      "kelly_weight": 7.41,
+      "daily_atr": 151.07,
+      "patterns": [
+        "Golden Trend"
+      ]
     },
-    "TCS.NS": {
-      "price": 2533.0,
-      "signal": "NEUTRAL",
-      "ai_prob": 40.8,
-      "news": 0.28
+    "GLENMARK.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 71.2,
+      "news": -0.01,
+      "composite": 63.5,
+      "kelly_weight": 10.68,
+      "daily_atr": 101.16,
+      "patterns": [
+        "Golden Trend"
+      ]
     },
-    "HDFCBANK.NS": {
-      "price": 864.7000122070312,
-      "signal": "NEUTRAL",
-      "ai_prob": 52.2,
-      "news": 0.29
+    "SUNPHARMA.NS": {
+      "bias": "BEARISH",
+      "ai_prob": 22.4,
+      "news": 0.32,
+      "composite": 36.6,
+      "kelly_weight": 0.08,
+      "daily_atr": 45.59,
+      "patterns": [
+        "Bearish Engulfing",
+        "Golden Trend"
+      ]
     },
-    "ICICIBANK.NS": {
-      "price": 1620.0,
-      "signal": "BULLISH",
-      "ai_prob": 62.8,
-      "news": 0.31
+    "BIOCON.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 35.3,
+      "news": 0.18,
+      "composite": 44.3,
+      "kelly_weight": 3.11,
+      "daily_atr": 10.84,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "BSE.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 57.1,
+      "news": 0.47,
+      "composite": 62.0,
+      "kelly_weight": 10.06,
+      "daily_atr": 125.18,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "FORTIS.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 65.7,
+      "news": 0.27,
+      "composite": 63.7,
+      "kelly_weight": 10.73,
+      "daily_atr": 24.78,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "KALYANKJIL.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 57.4,
+      "news": 0.15,
+      "composite": 58.2,
+      "kelly_weight": 8.57,
+      "daily_atr": 26.71,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "SWIGGY.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 60.9,
+      "news": -0.09,
+      "composite": 56.4,
+      "kelly_weight": 7.86,
+      "daily_atr": 12.15,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "DIVISLAB.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 68.6,
+      "news": 0.23,
+      "composite": 64.9,
+      "kelly_weight": 11.22,
+      "daily_atr": 275.43,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "INDUSINDBK.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 37.6,
+      "news": 0.1,
+      "composite": 46.9,
+      "kelly_weight": 4.15,
+      "daily_atr": 28.74,
+      "patterns": [
+        "20D Donchian Breakout",
+        "Golden Trend"
+      ]
     }
   },
-  "last_run": "2026-12-24 01:55 IST"
+  "risk_metrics": {
+    "var_95_pct": -0.7,
+    "var_95_inr": 69577.0,
+    "cvar_95_pct": -1.26,
+    "cvar_95_inr": 125519.0,
+    "ann_vol_pct": 8.78,
+    "sharpe": 1.79,
+    "sortino": 2.45,
+    "beta_nifty": 0.34
+  },
+  "peak_portfolio_value": 10000000.0,
+  "circuit_breaker": false,
+  "last_daily_summary_date": "",
+  "last_run": "2026-12-24 13:34 IST"
 }
