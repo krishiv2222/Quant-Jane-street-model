@@ -1,141 +1,139 @@
 {
-  "date": "2026-12-24",
-  "created_at": "2026-12-24 13:34 IST",
+  "date": "2026-12-25",
+  "created_at": "2026-12-25 10:20 IST",
   "picks": {
     "BOSCHLTD.NS": {
       "bias": "BULLISH",
-      "ai_prob": 74.7,
-      "news": 0.49,
-      "composite": 71.8,
+      "ai_prob": 78.3,
+      "news": 0.0,
+      "composite": 67.9,
       "kelly_weight": 12.0,
-      "daily_atr": 134.68,
+      "daily_atr": 142.21,
       "patterns": [
         "Golden Trend"
       ]
     },
     "LAURUSLABS.NS": {
       "bias": "BULLISH",
-      "ai_prob": 74.1,
-      "news": 0.04,
-      "composite": 68.0,
+      "ai_prob": 76.9,
+      "news": 0.09,
+      "composite": 68.1,
       "kelly_weight": 12.0,
-      "daily_atr": 88.51,
+      "daily_atr": 79.79,
       "patterns": [
-        "20D Donchian Breakout",
         "Golden Trend"
       ]
     },
     "HAL.NS": {
       "bias": "BULLISH",
-      "ai_prob": 50.0,
+      "ai_prob": 60.1,
       "news": 0.35,
-      "composite": 55.2,
-      "kelly_weight": 7.41,
-      "daily_atr": 151.07,
+      "composite": 61.3,
+      "kelly_weight": 9.8,
+      "daily_atr": 154.39,
       "patterns": [
         "Golden Trend"
       ]
     },
     "GLENMARK.NS": {
       "bias": "BULLISH",
-      "ai_prob": 71.2,
+      "ai_prob": 71.0,
       "news": -0.01,
-      "composite": 63.5,
-      "kelly_weight": 10.68,
-      "daily_atr": 101.16,
+      "composite": 63.4,
+      "kelly_weight": 10.62,
+      "daily_atr": 103.21,
       "patterns": [
         "Golden Trend"
       ]
     },
     "SUNPHARMA.NS": {
       "bias": "BEARISH",
-      "ai_prob": 22.4,
+      "ai_prob": 19.3,
       "news": 0.32,
-      "composite": 36.6,
-      "kelly_weight": 0.08,
-      "daily_atr": 45.59,
-      "patterns": [
-        "Bearish Engulfing",
-        "Golden Trend"
-      ]
-    },
-    "BIOCON.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 35.3,
-      "news": 0.18,
-      "composite": 44.3,
-      "kelly_weight": 3.11,
-      "daily_atr": 10.84,
+      "composite": 36.5,
+      "kelly_weight": 0.06,
+      "daily_atr": 44.74,
       "patterns": [
         "Golden Trend"
       ]
     },
     "BSE.NS": {
       "bias": "BULLISH",
-      "ai_prob": 57.1,
-      "news": 0.47,
-      "composite": 62.0,
-      "kelly_weight": 10.06,
-      "daily_atr": 125.18,
+      "ai_prob": 50.9,
+      "news": 0.33,
+      "composite": 56.5,
+      "kelly_weight": 7.9,
+      "daily_atr": 126.87,
       "patterns": [
         "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "BIOCON.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 39.9,
+      "news": 0.25,
+      "composite": 48.0,
+      "kelly_weight": 4.57,
+      "daily_atr": 10.82,
+      "patterns": [
         "Golden Trend"
       ]
     },
     "FORTIS.NS": {
       "bias": "BULLISH",
-      "ai_prob": 65.7,
+      "ai_prob": 58.8,
       "news": 0.27,
-      "composite": 63.7,
-      "kelly_weight": 10.73,
-      "daily_atr": 24.78,
-      "patterns": [
-        "Golden Trend"
-      ]
-    },
-    "KALYANKJIL.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 57.4,
-      "news": 0.15,
-      "composite": 58.2,
-      "kelly_weight": 8.57,
-      "daily_atr": 26.71,
-      "patterns": [
-        "Bollinger Squeeze",
-        "Golden Trend"
-      ]
-    },
-    "SWIGGY.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 60.9,
-      "news": -0.09,
-      "composite": 56.4,
-      "kelly_weight": 7.86,
-      "daily_atr": 12.15,
+      "composite": 59.5,
+      "kelly_weight": 9.09,
+      "daily_atr": 25.31,
       "patterns": [
         "Golden Trend"
       ]
     },
     "DIVISLAB.NS": {
       "bias": "BULLISH",
-      "ai_prob": 68.6,
+      "ai_prob": 66.4,
       "news": 0.23,
-      "composite": 64.9,
-      "kelly_weight": 11.22,
-      "daily_atr": 275.43,
+      "composite": 64.5,
+      "kelly_weight": 11.06,
+      "daily_atr": 278.43,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "SWIGGY.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 44.2,
+      "news": -0.04,
+      "composite": 46.9,
+      "kelly_weight": 4.13,
+      "daily_atr": 12.3,
       "patterns": [
         "Golden Trend"
       ]
     },
-    "INDUSINDBK.NS": {
+    "KALYANKJIL.NS": {
       "bias": "NEUTRAL",
-      "ai_prob": 37.6,
-      "news": 0.1,
-      "composite": 46.9,
-      "kelly_weight": 4.15,
-      "daily_atr": 28.74,
+      "ai_prob": 46.7,
+      "news": 0.15,
+      "composite": 51.8,
+      "kelly_weight": 6.05,
+      "daily_atr": 25.28,
       "patterns": [
-        "20D Donchian Breakout",
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "INDUSINDBK.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 68.8,
+      "news": 0.14,
+      "composite": 63.9,
+      "kelly_weight": 10.82,
+      "daily_atr": 29.9,
+      "patterns": [
         "Golden Trend"
       ]
     }
