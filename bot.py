@@ -1,8 +1,8 @@
-import io
 import json
 import os
 import smtplib
 import time
+import traceback
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -29,7 +29,7 @@ PORTFOLIO_FILE = "portfolio.json"
 PLAN_FILE = "daily_plan.json"
 STARTING_CASH = 10_000_000.0  # Rs 1,00,00,000 Virtual Capital
 
-MONEY_MARKET_TICKER = "LIQUIDCASE.NS"  # Overnight TREPS / T-Bills (Growth NAV)
+MONEY_MARKET_TICKER = "LIQUIDCASE.NS"  # Overnight TREPS / T-Bills
 BOND_TICKER = "LTGILTBEES.NS"          # 8-13 Yr Sovereign G-Sec Bond ETF
 HEDGE_TICKERS = {"GOLDBEES.NS": 0.07, "SILVERBEES.NS": 0.03}
 MUTUAL_FUND_QUERIES = [
@@ -39,26 +39,27 @@ MUTUAL_FUND_QUERIES = [
 ]
 
 TARGET_BOND_W = 0.10
-CASH_RESERVE_W = 0.05          # Keep 5% instant cash buffer
-MAX_EQUITY_BUDGET_W = 0.45     # Up to 45% in active quant equities
+CASH_RESERVE_W = 0.05
+MAX_EQUITY_BUDGET_W = 0.45
 MAX_OPEN_EQUITIES = 6
-MAX_SINGLE_STOCK_W = 0.12      # Max 12% per stock
+MAX_SINGLE_STOCK_W = 0.12
 
-RISK_PER_TRADE_PCT = 0.012     # Risk 1.2% of equity per trade via ATR
+RISK_PER_TRADE_PCT = 0.012
 ATR_STOP_MULT = 2.0
-ATR_TARGET_MULT = 3.5          # 1.75 : 1 Reward-to-Risk Ratio
-CIRCUIT_BREAKER_DD = 0.06      # Auto de-risk if portfolio drops 6% from peak
-COST_RATE = 0.0015             # 0.15% simulated brokerage + STT + slippage
+ATR_TARGET_MULT = 3.5
+CIRCUIT_BREAKER_DD = 0.06
+COST_RATE = 0.0015
 TOP_DAILY_PICKS = 12
 
 MACRO_TICKERS = ["^GSPC", "INR=X", "^INDIAVIX", "^NSEI"]
-FALLBACK_UNIVERSE = [
+NSE_UNIVERSE = [
     "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "BHARTIARTL.NS",
     "SBIN.NS", "INFY.NS", "ITC.NS", "HINDUNILVR.NS", "LT.NS", "BAJFINANCE.NS",
     "HCLTECH.NS", "MARUTI.NS", "SUNPHARMA.NS", "M&M.NS", "KOTAKBANK.NS",
     "TITAN.NS", "AXISBANK.NS", "NTPC.NS", "TATAMOTORS.NS", "ADANIENT.NS",
     "WIPRO.NS", "TATASTEEL.NS", "TRENT.NS", "HAL.NS", "BEL.NS", "DRREDDY.NS",
     "CIPLA.NS", "ASIANPAINT.NS", "ONGC.NS", "POWERGRID.NS", "JSWSTEEL.NS",
+    "ULTRACEMCO.NS", "COALINDIA.NS", "BAJAJFINSV.NS", "TECHM.NS",
 ]
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -68,8 +69,19 @@ TODAY_STR = NOW_DT.strftime("%Y-%m-%d")
 
 
 # ==============================================================================
-# 2. ALERTS (IPAD NTFY PUSH + GMAIL SMTP, ASCII-SAFE HEADERS)
+# 2. GITHUB SUMMARY & ALERTS (NTFY + GMAIL, ASCII-SAFE)
 # ==============================================================================
+def write_step_summary(markdown_text):
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(markdown_text + "\n")
+    except Exception:
+        pass
+
+
 def send_notifications(subject, body):
     safe_title = (
         subject.replace("₹", "INR ")
@@ -78,19 +90,24 @@ def send_notifications(subject, body):
         .strip()
         or "Quant Bot Alert"
     )
+    status = []
 
     ntfy_topic = os.getenv("NTFY_TOPIC", "").strip().rstrip("/").split("/")[-1]
     if ntfy_topic:
         try:
-            requests.post(
+            r = requests.post(
                 f"https://ntfy.sh/{ntfy_topic}",
                 data=body.encode("utf-8"),
                 headers={"Title": safe_title, "Priority": "4"},
                 timeout=8,
             )
-            print("  [Alert] ntfy push sent.")
+            status.append(f"ntfy HTTP {r.status_code}")
+            print(f"  [Alert] ntfy status {r.status_code}")
         except Exception as e:
+            status.append(f"ntfy error: {e}")
             print(f"  [Alert Warning] ntfy failed: {e}")
+    else:
+        status.append("ntfy not configured")
 
     sender = os.getenv("EMAIL_SENDER", "").strip()
     pwd = os.getenv("EMAIL_PASSWORD", "").strip()
@@ -105,9 +122,13 @@ def send_notifications(subject, body):
             with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as smtp:
                 smtp.login(sender, pwd)
                 smtp.send_message(msg)
+            status.append("email sent")
             print("  [Alert] Email sent.")
         except Exception as e:
+            status.append(f"email error: {e}")
             print(f"  [Alert Warning] Email failed: {e}")
+
+    return ", ".join(status)
 
 
 # ==============================================================================
@@ -116,7 +137,7 @@ def send_notifications(subject, body):
 def load_portfolio():
     if os.path.exists(PORTFOLIO_FILE):
         try:
-            with open(PORTFOLIO_FILE, "r") as f:
+            with open(PORTFOLIO_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if data.get("schema_version") == SCHEMA_VERSION:
                 for k, v in [
@@ -165,7 +186,7 @@ def fetch_mf_nav(mf_key, query_name, saved_schemes):
             r = requests.get(
                 "https://api.mfapi.in/mf/search",
                 params={"q": query_name},
-                timeout=6,
+                timeout=8,
             )
             if r.status_code == 200 and r.json():
                 best = r.json()[0]
@@ -173,14 +194,13 @@ def fetch_mf_nav(mf_key, query_name, saved_schemes):
                 full_name = best["schemeName"]
                 saved_schemes[mf_key] = {"code": code, "name": full_name}
         if code:
-            r2 = requests.get(f"https://api.mfapi.in/mf/{code}/latest", timeout=6)
+            r2 = requests.get(f"https://api.mfapi.in/mf/{code}/latest", timeout=8)
             if r2.status_code == 200:
                 payload = r2.json()
                 if payload.get("data"):
-                    nav = float(payload["data"][0]["nav"])
-                    return nav, full_name, code
-    except Exception:
-        pass
+                    return float(payload["data"][0]["nav"]), full_name, code
+    except Exception as e:
+        print(f"  [MF Warning] {mf_key}: {e}")
     return None, full_name, code
 
 
@@ -188,7 +208,11 @@ def extract_field(raw, field, tickers):
     if raw is None or raw.empty:
         return pd.DataFrame()
     if isinstance(raw.columns, pd.MultiIndex):
-        out = raw[field] if field in raw.columns.get_level_values(0) else pd.DataFrame()
+        lvl0 = raw.columns.get_level_values(0)
+        if field in lvl0:
+            out = raw[field].copy()
+        else:
+            return pd.DataFrame()
     elif field in raw.columns:
         out = raw[[field]].copy()
         if len(tickers) == 1:
@@ -197,30 +221,33 @@ def extract_field(raw, field, tickers):
         return pd.DataFrame()
     if isinstance(out, pd.Series):
         out = out.to_frame(name=tickers[0])
+    out = out.loc[:, ~out.columns.duplicated()]
     return out.dropna(axis=1, how="all").ffill()
 
 
-def fetch_nse_universe():
-    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
-    for url in [
-        "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv",
-        "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
-    ]:
+def download_in_chunks(tickers, period="1y", chunk_size=20):
+    frames = {"Close": [], "Open": [], "High": [], "Low": [], "Volume": []}
+    for i in range(0, len(tickers), chunk_size):
+        batch = tickers[i : i + chunk_size]
         try:
-            r = requests.get(url, headers=headers, timeout=8)
-            r.raise_for_status()
-            df = pd.read_csv(io.BytesIO(r.content))
-            df.columns = [c.strip().upper() for c in df.columns]
-            if "SYMBOL" in df.columns:
-                syms = [f"{s.strip()}.NS" for s in df["SYMBOL"].dropna().astype(str) if s.strip()]
-                if len(syms) > 200:
-                    rng = np.random.default_rng(int(NOW_DT.strftime("%Y%m%d")))
-                    extra = list(rng.choice(syms, size=140, replace=False))
-                    return list(dict.fromkeys(FALLBACK_UNIVERSE + extra))
-                return list(dict.fromkeys(FALLBACK_UNIVERSE + syms))
-        except Exception:
-            continue
-    return FALLBACK_UNIVERSE
+            raw = yf.download(batch, period=period, auto_adjust=True, progress=False, threads=False)
+            for field in frames:
+                df = extract_field(raw, field, batch)
+                if not df.empty:
+                    frames[field].append(df)
+        except Exception as e:
+            print(f"  [Download Warning] batch {i}: {e}")
+        time.sleep(0.5)
+
+    merged = {}
+    for field, parts in frames.items():
+        if parts:
+            cat = pd.concat(parts, axis=1)
+            cat = cat.loc[:, ~cat.columns.duplicated()].sort_index().ffill()
+            merged[field] = cat
+        else:
+            merged[field] = pd.DataFrame()
+    return merged
 
 
 def get_news_sentiment(ticker):
@@ -232,7 +259,7 @@ def get_news_sentiment(ticker):
         r = requests.get(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
         if r.status_code == 200:
             root = ET.fromstring(r.content)
-            for item in root.findall(".//item")[:6]:
+            for item in root.findall(".//item")[:5]:
                 t = (item.findtext("title") or "").strip()
                 if t:
                     scores.append(analyzer.polarity_scores(t)["compound"])
@@ -242,7 +269,7 @@ def get_news_sentiment(ticker):
 
 
 # ==============================================================================
-# 4. QUANT PATTERN RECOGNITION & ENSEMBLE ML + QUARTER-KELLY
+# 4. QUANT PATTERN RECOGNITION, ENSEMBLE ML & QUARTER-KELLY
 # ==============================================================================
 def detect_patterns(open_s, high_s, low_s, close_s):
     patterns = []
@@ -271,18 +298,20 @@ def detect_patterns(open_s, high_s, low_s, close_s):
 
     ma20 = close_s.rolling(20).mean()
     sd20 = close_s.rolling(20).std()
-    bw = (4 * sd20) / ma20
+    bw = (4 * sd20) / ma20.replace(0, np.nan)
     if pd.notna(bw.iloc[-1]) and bw.iloc[-1] <= bw.tail(60).quantile(0.20):
         patterns.append("Bollinger Squeeze")
         bonus += 0.02
 
-    z = float((c0 - ma20.iloc[-1]) / sd20.iloc[-1]) if pd.notna(sd20.iloc[-1]) and sd20.iloc[-1] > 0 else 0.0
-    if z <= -1.8:
-        patterns.append(f"Oversold Z-Score ({z:.1f})")
-        bonus += 0.03
-    elif z >= 2.2:
-        patterns.append(f"Stretched Z-Score ({z:+.1f})")
-        bonus -= 0.03
+    sd_last = float(sd20.iloc[-1]) if pd.notna(sd20.iloc[-1]) else 0.0
+    if sd_last > 0:
+        z = (c0 - float(ma20.iloc[-1])) / sd_last
+        if z <= -1.8:
+            patterns.append(f"Oversold Z-Score ({z:.1f})")
+            bonus += 0.03
+        elif z >= 2.2:
+            patterns.append(f"Stretched Z-Score ({z:+.1f})")
+            bonus -= 0.03
 
     sma20_v = float(ma20.iloc[-1])
     sma50_v = float(close_s.rolling(50).mean().iloc[-1])
@@ -307,7 +336,7 @@ def quarter_kelly_weight(win_prob, reward_risk_ratio=1.75):
 def make_boost():
     if HAS_XGB:
         return XGBClassifier(
-            n_estimators=100,
+            n_estimators=90,
             max_depth=3,
             learning_rate=0.05,
             subsample=0.8,
@@ -319,142 +348,144 @@ def make_boost():
 
 
 def prob_one(model, X_row):
-    if model is None:
-        return 0.50
     cls = list(model.classes_)
     return float(model.predict_proba(X_row)[0][cls.index(1)]) if 1 in cls else 0.0
 
 
 # ==============================================================================
-# 5. STAGE 1: MORNING INSTITUTIONAL STOCK PICKER & PATTERN ENGINE
+# 5. STAGE 1: STRATEGY & PATTERN ENGINE (CREATES daily_plan.json)
 # ==============================================================================
 def build_daily_strategy_plan():
-    print(f"=== STAGE 1: Institutional NSE Universe Scan ({NOW_IST}) ===")
-    universe = fetch_nse_universe()
+    print(f"=== STAGE 1: Institutional Strategy & Pattern Scan ({NOW_IST}) ===")
+    data = download_in_chunks(NSE_UNIVERSE + MACRO_TICKERS, period="2y", chunk_size=20)
+    close_df = data["Close"]
+    open_df = data["Open"]
+    high_df = data["High"]
+    low_df = data["Low"]
+    vol_df = data["Volume"]
+
     candidates = []
-    for i in range(0, len(universe), 45):
-        batch = universe[i : i + 45]
-        try:
-            raw = yf.download(batch, period="3mo", auto_adjust=True, progress=False, threads=False)
-            closes = extract_field(raw, "Close", batch)
-            vols = extract_field(raw, "Volume", batch)
-            for t in closes.columns:
-                s = closes[t].dropna()
-                if len(s) < 40 or float(s.iloc[-1]) < 50:
-                    continue
-                v = vols[t].dropna() if t in vols.columns else pd.Series([0])
-                avg_v = float(v.tail(20).mean()) if len(v) >= 5 else 0.0
-                if (float(s.iloc[-1]) * avg_v) < 3e7:
-                    continue
-                ret5 = float(s.iloc[-1] / s.iloc[-6] - 1.0)
-                ret20 = float(s.iloc[-1] / s.iloc[-21] - 1.0)
-                trend = float(s.tail(10).mean() / s.tail(30).mean() - 1.0)
-                v_surge = min(float(v.iloc[-1] / avg_v), 3.0) if avg_v > 0 else 1.0
-                score = (ret5 * 40) + (ret20 * 30) + (trend * 20) + (v_surge * 1.5)
-                candidates.append({"ticker": t, "score": score})
-        except Exception:
-            pass
-        time.sleep(0.7)
+    for t in NSE_UNIVERSE:
+        if t not in close_df.columns:
+            continue
+        s = close_df[t].dropna()
+        if len(s) < 60 or float(s.iloc[-1]) < 50:
+            continue
+        v = vol_df[t].dropna() if t in vol_df.columns else pd.Series([1.0])
+        avg_v = float(v.tail(20).mean()) if len(v) >= 5 else 1.0
+        ret5 = float(s.iloc[-1] / s.iloc[-6] - 1.0)
+        ret20 = float(s.iloc[-1] / s.iloc[-21] - 1.0)
+        trend = float(s.tail(10).mean() / s.tail(30).mean() - 1.0)
+        v_surge = min(float(v.iloc[-1] / avg_v), 3.0) if avg_v > 0 else 1.0
+        score = (ret5 * 40) + (ret20 * 30) + (trend * 20) + (v_surge * 1.5)
+        candidates.append({"ticker": t, "score": score})
 
     shortlist = (
         pd.DataFrame(candidates).sort_values("score", ascending=False).head(TOP_DAILY_PICKS)["ticker"].tolist()
         if candidates
-        else FALLBACK_UNIVERSE[:TOP_DAILY_PICKS]
+        else NSE_UNIVERSE[:TOP_DAILY_PICKS]
     )
 
-    try:
-        raw_2y = yf.download(shortlist + MACRO_TICKERS, period="2y", auto_adjust=True, progress=False, threads=False)
-    except Exception:
-        raw_2y = pd.DataFrame()
-
-    close_2y = extract_field(raw_2y, "Close", shortlist + MACRO_TICKERS)
-    open_2y = extract_field(raw_2y, "Open", shortlist + MACRO_TICKERS)
-    high_2y = extract_field(raw_2y, "High", shortlist + MACRO_TICKERS)
-    low_2y = extract_field(raw_2y, "Low", shortlist + MACRO_TICKERS)
-    macro_df = close_2y[[m for m in MACRO_TICKERS if m in close_2y.columns]]
+    macro_cols = [m for m in MACRO_TICKERS if m in close_df.columns]
+    macro_df = close_df[macro_cols] if macro_cols else pd.DataFrame()
 
     picks = {}
     for t in shortlist:
-        if t not in close_2y.columns:
-            continue
-        price = close_2y[t].dropna()
-        if len(price) < 90:
-            continue
+        try:
+            if t not in close_df.columns:
+                continue
+            price = close_df[t].dropna()
+            if len(price) < 80:
+                continue
 
-        o_s = open_2y[t].reindex(price.index).ffill().bfill() if t in open_2y.columns else price
-        h_s = high_2y[t].reindex(price.index).ffill().bfill() if t in high_2y.columns else price
-        l_s = low_2y[t].reindex(price.index).ffill().bfill() if t in low_2y.columns else price
-        patterns, pat_bonus = detect_patterns(o_s, h_s, l_s, price)
+            o_s = open_df[t].reindex(price.index).ffill().bfill() if t in open_df.columns else price
+            h_s = high_df[t].reindex(price.index).ffill().bfill() if t in high_df.columns else price
+            l_s = low_df[t].reindex(price.index).ffill().bfill() if t in low_df.columns else price
+            patterns, pat_bonus = detect_patterns(o_s, h_s, l_s, price)
 
-        feat = pd.DataFrame(index=price.index)
-        feat["ret_1d"] = price.pct_change(1)
-        feat["ret_5d"] = price.pct_change(5)
-        feat["ret_20d"] = price.pct_change(20)
-        feat["ma_ratio"] = (price.rolling(10).mean() / price.rolling(50).mean()) - 1
-        feat["vol_20"] = feat["ret_1d"].rolling(20).std()
-        d = price.diff()
-        gain = d.clip(lower=0).rolling(14).mean()
-        loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
-        feat["rsi_14"] = 100 - (100 / (1 + (gain / loss)))
+            feat = pd.DataFrame(index=price.index)
+            feat["ret_1d"] = price.pct_change(1)
+            feat["ret_5d"] = price.pct_change(5)
+            feat["ret_20d"] = price.pct_change(20)
+            sma50 = price.rolling(50).mean().replace(0, np.nan)
+            feat["ma_ratio"] = (price.rolling(10).mean() / sma50) - 1.0
+            feat["vol_20"] = feat["ret_1d"].rolling(20).std()
 
-        for m in ["^GSPC", "INR=X", "^INDIAVIX"]:
-            if m in macro_df.columns:
-                al = macro_df[m].reindex(price.index).ffill()
-                feat[f"{m}_lag"] = al.shift(1) if m == "^INDIAVIX" else al.pct_change(5).shift(1)
+            d = price.diff()
+            gain = d.clip(lower=0).rolling(14).mean()
+            loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
+            feat["rsi_14"] = 100.0 - (100.0 / (1.0 + (gain / loss)))
 
-        fcols = list(feat.columns)
-        fut = price.shift(-5)
-        feat["target"] = pd.Series(np.where(fut.isna(), np.nan, (fut > price).astype(float)), index=price.index)
-        valid_lat = feat.dropna(subset=fcols)
-        train = feat.dropna(subset=fcols + ["target"])
-        if valid_lat.empty or len(train) < 50:
-            continue
+            for m in ["^GSPC", "INR=X", "^INDIAVIX"]:
+                if m in macro_df.columns:
+                    al = macro_df[m].reindex(price.index).ffill()
+                    feat[f"{m}_lag"] = al.shift(1) if m == "^INDIAVIX" else al.pct_change(5).shift(1)
 
-        X, y = train[fcols], train["target"].astype(int)
-        if y.nunique() < 2:
-            ens_p = 0.50
-        else:
-            rf = RandomForestClassifier(n_estimators=100, max_depth=4, random_state=42).fit(X, y)
-            gb = make_boost().fit(X, y)
-            ens_p = (prob_one(rf, valid_lat.iloc[[-1]][fcols]) + prob_one(gb, valid_lat.iloc[[-1]][fcols])) / 2.0
+            fcols = list(feat.columns)
+            feat = feat.replace([np.inf, -np.inf], np.nan)
+            fut = price.shift(-5)
+            feat["target"] = pd.Series(np.where(fut.isna(), np.nan, (fut > price).astype(float)), index=price.index)
 
-        tr = pd.concat([h_s - l_s, (h_s - price.shift(1)).abs(), (l_s - price.shift(1)).abs()], axis=1).max(axis=1)
-        daily_atr = float(tr.rolling(14).mean().iloc[-1])
-        if np.isnan(daily_atr) or daily_atr <= 0:
-            daily_atr = float(price.iloc[-1] * 0.02)
+            valid_lat = feat.dropna(subset=fcols)
+            train = feat.dropna(subset=fcols + ["target"])
+            if valid_lat.empty or len(train) < 40:
+                ens_p = 0.50
+            else:
+                X = train[fcols].astype(float)
+                y = train["target"].astype(int)
+                if y.nunique() < 2:
+                    ens_p = 0.50
+                else:
+                    rf = RandomForestClassifier(n_estimators=90, max_depth=4, random_state=42).fit(X, y)
+                    gb = make_boost().fit(X, y)
+                    x_now = valid_lat.iloc[[-1]][fcols].astype(float)
+                    ens_p = (prob_one(rf, x_now) + prob_one(gb, x_now)) / 2.0
 
-        news_sc = get_news_sentiment(t)
-        composite = float(
-            np.clip(
-                (0.60 * ens_p) + (0.25 * ((news_sc + 1.0) / 2.0)) + (0.15 * (0.5 + pat_bonus * 3.0)),
-                0.0,
-                1.0,
+            tr = pd.concat(
+                [h_s - l_s, (h_s - price.shift(1)).abs(), (l_s - price.shift(1)).abs()],
+                axis=1,
+            ).max(axis=1)
+            daily_atr = float(tr.rolling(14).mean().iloc[-1])
+            if np.isnan(daily_atr) or daily_atr <= 0:
+                daily_atr = float(price.iloc[-1] * 0.02)
+
+            news_sc = get_news_sentiment(t)
+            composite = float(
+                np.clip(
+                    (0.60 * ens_p) + (0.25 * ((news_sc + 1.0) / 2.0)) + (0.15 * (0.5 + pat_bonus * 3.0)),
+                    0.0,
+                    1.0,
+                )
             )
-        )
-        kelly_w = quarter_kelly_weight(composite, ATR_TARGET_MULT / ATR_STOP_MULT)
-        bias = "BULLISH" if composite >= 0.54 else ("BEARISH" if composite <= 0.44 else "NEUTRAL")
+            kelly_w = quarter_kelly_weight(composite, ATR_TARGET_MULT / ATR_STOP_MULT)
+            bias = "BULLISH" if composite >= 0.54 else ("BEARISH" if composite <= 0.44 else "NEUTRAL")
 
-        picks[t] = {
-            "bias": bias,
-            "ai_prob": round(ens_p * 100, 1),
-            "news": round(news_sc, 2),
-            "composite": round(composite * 100, 1),
-            "kelly_weight": round(kelly_w * 100, 2),
-            "daily_atr": round(daily_atr, 2),
-            "patterns": patterns or ["Consolidation"],
-        }
+            picks[t] = {
+                "bias": bias,
+                "ai_prob": round(ens_p * 100, 1),
+                "news": round(news_sc, 2),
+                "composite": round(composite * 100, 1),
+                "kelly_weight": round(kelly_w * 100, 2),
+                "daily_atr": round(daily_atr, 2),
+                "last_close": round(float(price.iloc[-1]), 2),
+                "patterns": patterns or ["Consolidation"],
+            }
+            print(f"  [Pick] {t}: {bias} | Score {picks[t]['composite']} | Patterns: {', '.join(picks[t]['patterns'])}")
+        except Exception as e:
+            print(f"  [Skip] {t}: {e}")
 
     plan = {"date": TODAY_STR, "created_at": NOW_IST, "picks": picks}
-    with open(PLAN_FILE, "w") as f:
-        json.dump(plan, f, indent=2)
+    with open(PLAN_FILE, "w", encoding="utf-8") as f:
+        json.dump(plan, f, indent=2, default=str)
 
     top_lines = [
         f"- {t}: Score {p['composite']}/100 | Kelly {p['kelly_weight']}% | {', '.join(p['patterns'])}"
         for t, p in sorted(picks.items(), key=lambda x: x[1]["composite"], reverse=True)[:5]
     ]
+    alert_note = ""
     if top_lines:
-        send_notifications(f"INR 1Cr Quant Morning Plan ({TODAY_STR})", "\n".join(top_lines))
-    return plan
+        alert_note = send_notifications(f"INR 1Cr Quant Morning Plan ({TODAY_STR})", "\n".join(top_lines))
+    return plan, alert_note
 
 
 # ==============================================================================
@@ -462,12 +493,12 @@ def build_daily_strategy_plan():
 # ==============================================================================
 def rebalance_core_allocations(state, etf_prices, mf_prices, alerts):
     def calc_eq():
-        val = state["cash"]
+        val = float(state["cash"])
         for k, q in state["holdings"].items():
             if q <= 0:
                 continue
             p = etf_prices.get(k) or mf_prices.get(k) or state["avg_buy"].get(k, 0.0)
-            val += q * p
+            val += float(q) * float(p)
         return val
 
     total_eq = calc_eq()
@@ -476,17 +507,17 @@ def rebalance_core_allocations(state, etf_prices, mf_prices, alerts):
         nav = mf_prices.get(mf_key)
         if not nav or nav <= 0:
             continue
-        cur_units = state["holdings"].get(mf_key, 0.0)
+        cur_units = float(state["holdings"].get(mf_key, 0.0))
         cur_w = (cur_units * nav) / total_eq if total_eq > 0 else 0.0
         if (target_w - cur_w) > 0.03:
             invest_amt = min((target_w - cur_w) * total_eq, max(0.0, state["cash"] - total_eq * CASH_RESERVE_W))
             if invest_amt >= 25000:
                 units = round(invest_amt / nav, 3)
-                prev_avg = state["avg_buy"].get(mf_key, 0.0)
+                prev_avg = float(state["avg_buy"].get(mf_key, 0.0))
                 new_units = round(cur_units + units, 3)
-                state["cash"] -= invest_amt
+                state["cash"] = float(state["cash"] - invest_amt)
                 state["holdings"][mf_key] = new_units
-                state["avg_buy"][mf_key] = ((cur_units * prev_avg) + invest_amt) / new_units
+                state["avg_buy"][mf_key] = float(((cur_units * prev_avg) + invest_amt) / new_units)
                 state["asset_class"][mf_key] = "Mutual Fund"
                 fname = state["mf_schemes"].get(mf_key, {}).get("name", mf_query)
                 reason = f"Core Mutual Fund Allocation ({target_w*100:.0f}% target) | Real AMFI NAV Rs {nav:.2f}"
@@ -509,17 +540,17 @@ def rebalance_core_allocations(state, etf_prices, mf_prices, alerts):
         p = etf_prices.get(t)
         if not p or p <= 0:
             continue
-        cur_q = state["holdings"].get(t, 0)
+        cur_q = int(state["holdings"].get(t, 0))
         cur_w = (cur_q * p) / total_eq if total_eq > 0 else 0.0
         if (target_w - cur_w) > 0.025:
             spend = min((target_w - cur_w) * total_eq, max(0.0, state["cash"] - total_eq * CASH_RESERVE_W))
             qty = int(spend // (p * (1.0 + COST_RATE)))
             if qty > 0:
-                cost = qty * p * (1.0 + COST_RATE)
-                prev_a = state["avg_buy"].get(t, 0.0)
-                state["cash"] -= cost
+                cost = float(qty * p * (1.0 + COST_RATE))
+                prev_a = float(state["avg_buy"].get(t, 0.0))
+                state["cash"] = float(state["cash"] - cost)
                 state["holdings"][t] = cur_q + qty
-                state["avg_buy"][t] = ((cur_q * prev_a) + cost) / (cur_q + qty)
+                state["avg_buy"][t] = float(((cur_q * prev_a) + cost) / (cur_q + qty))
                 state["asset_class"][t] = cls_name
                 reason = f"Institutional {cls_name} Core ({target_w*100:.0f}% target for drawdown protection)"
                 state["trades"].append({
@@ -541,12 +572,12 @@ def sweep_money_market(state, mm_price, total_eq, alerts):
     if excess_cash >= 100000:
         qty = int(excess_cash // (mm_price * (1.0 + 0.0005)))
         if qty > 0:
-            cost = qty * mm_price * (1.0 + 0.0005)
-            prev_q = state["holdings"].get(MONEY_MARKET_TICKER, 0)
-            prev_a = state["avg_buy"].get(MONEY_MARKET_TICKER, 0.0)
-            state["cash"] -= cost
+            cost = float(qty * mm_price * (1.0 + 0.0005))
+            prev_q = int(state["holdings"].get(MONEY_MARKET_TICKER, 0))
+            prev_a = float(state["avg_buy"].get(MONEY_MARKET_TICKER, 0.0))
+            state["cash"] = float(state["cash"] - cost)
             state["holdings"][MONEY_MARKET_TICKER] = prev_q + qty
-            state["avg_buy"][MONEY_MARKET_TICKER] = ((prev_q * prev_a) + cost) / (prev_q + qty)
+            state["avg_buy"][MONEY_MARKET_TICKER] = float(((prev_q * prev_a) + cost) / (prev_q + qty))
             state["asset_class"][MONEY_MARKET_TICKER] = "Money Market"
             reason = "Treasury Cash Sweep into Overnight Money Market (LIQUIDCASE.NS)"
             state["trades"].append({
@@ -563,14 +594,14 @@ def sweep_money_market(state, mm_price, total_eq, alerts):
 def redeem_money_market_if_needed(state, needed_cash, mm_price, alerts):
     if state["cash"] >= needed_cash or not mm_price or mm_price <= 0:
         return
-    mm_held = state["holdings"].get(MONEY_MARKET_TICKER, 0)
+    mm_held = int(state["holdings"].get(MONEY_MARKET_TICKER, 0))
     if mm_held <= 0:
         return
     shortfall = needed_cash - state["cash"]
     qty_sell = min(mm_held, int(np.ceil(shortfall / mm_price)))
     if qty_sell > 0:
-        proceeds = qty_sell * mm_price * (1.0 - 0.0005)
-        state["cash"] += proceeds
+        proceeds = float(qty_sell * mm_price * (1.0 - 0.0005))
+        state["cash"] = float(state["cash"] + proceeds)
         state["holdings"][MONEY_MARKET_TICKER] = mm_held - qty_sell
         reason = "Redeemed Money Market units to fund high-conviction equity entry"
         state["trades"].append({
@@ -585,7 +616,7 @@ def redeem_money_market_if_needed(state, needed_cash, mm_price, alerts):
 
 
 # ==============================================================================
-# 7. INSTITUTIONAL PORTFOLIO RISK ENGINE (VaR, CVaR, SHARPE, SORTINO, BETA)
+# 7. PORTFOLIO RISK ENGINE & INTRADAY EXECUTION
 # ==============================================================================
 def compute_portfolio_risk_metrics(state, live_prices, total_eq):
     market_tickers = [t for t, q in state["holdings"].items() if q > 0 and not t.startswith("MF:")]
@@ -594,18 +625,18 @@ def compute_portfolio_risk_metrics(state, live_prices, total_eq):
     try:
         raw = yf.download(market_tickers + ["^NSEI"], period="1y", auto_adjust=True, progress=False, threads=False)
         closes = extract_field(raw, "Close", market_tickers + ["^NSEI"]).dropna()
-        rets = closes.pct_change().dropna()
-        if len(rets) < 30:
+        rets = closes.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+        if len(rets) < 25:
             return {}
 
         weights = {}
         for t in market_tickers:
             if t in rets.columns:
                 p = live_prices.get(t, state["avg_buy"].get(t, 0.0))
-                weights[t] = (state["holdings"][t] * p) / total_eq
+                weights[t] = (float(state["holdings"][t]) * float(p)) / total_eq
 
         mf_weight = sum(
-            (state["holdings"][k] * live_prices.get(k, state["avg_buy"].get(k, 0.0))) / total_eq
+            (float(state["holdings"][k]) * float(live_prices.get(k, state["avg_buy"].get(k, 0.0)))) / total_eq
             for k in state["holdings"]
             if k.startswith("MF:") and state["holdings"][k] > 0
         )
@@ -630,7 +661,7 @@ def compute_portfolio_risk_metrics(state, live_prices, total_eq):
         sortino = (ann_ret - rf_rate) / downside if (not np.isnan(downside) and downside > 0) else 0.0
 
         beta = 0.0
-        if "^NSEI" in rets.columns and rets["^NSEI"].var() > 0:
+        if "^NSEI" in rets.columns and float(rets["^NSEI"].var()) > 0:
             beta = float(port_ret.cov(rets["^NSEI"]) / rets["^NSEI"].var())
 
         return {
@@ -643,290 +674,309 @@ def compute_portfolio_risk_metrics(state, live_prices, total_eq):
             "sortino": round(sortino, 2),
             "beta_nifty": round(beta, 2),
         }
-    except Exception:
+    except Exception as e:
+        print(f"  [Risk Warning] {e}")
         return {}
 
 
-# ==============================================================================
-# 8. STAGE 2: INTRADAY EXECUTION + CIRCUIT BREAKER + DAILY TOTAL REPORT
-# ==============================================================================
-def analyze_intraday_15m(ticker):
+def analyze_intraday_15m(ticker, fallback_price=None):
     try:
         df = yf.download(ticker, period="5d", interval="15m", auto_adjust=True, progress=False, threads=False)
-        if df is None or df.empty:
-            return None
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-        df = df.loc[:, ~df.columns.duplicated()].dropna(subset=["Close"])
-        if len(df) < 20:
-            return None
-        c = df["Close"].astype(float)
-        h = df["High"].astype(float) if "High" in df.columns else c
-        l = df["Low"].astype(float) if "Low" in df.columns else c
-        v = df["Volume"].astype(float) if "Volume" in df.columns else pd.Series(1.0, index=df.index)
-        typ = (h + l + c) / 3.0
-        today_mask = df.index.date == df.index[-1].date()
-        vwap = (
-            float((typ[today_mask] * v[today_mask]).sum() / v[today_mask].sum())
-            if v[today_mask].sum() > 0
-            else float(c.tail(20).mean())
-        )
-        d = c.diff()
-        gain = d.clip(lower=0).rolling(14).mean()
-        loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
-        rsi = float((100 - (100 / (1 + (gain / loss)))).iloc[-1])
+        if df is not None and not df.empty:
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.loc[:, ~df.columns.duplicated()].dropna(subset=["Close"])
+            if len(df) >= 20:
+                c = df["Close"].astype(float)
+                h = df["High"].astype(float) if "High" in df.columns else c
+                l = df["Low"].astype(float) if "Low" in df.columns else c
+                v = df["Volume"].astype(float) if "Volume" in df.columns else pd.Series(1.0, index=df.index)
+                typ = (h + l + c) / 3.0
+                today_mask = df.index.date == df.index[-1].date()
+                v_sum = float(v[today_mask].sum())
+                vwap = float((typ[today_mask] * v[today_mask]).sum() / v_sum) if v_sum > 0 else float(c.tail(20).mean())
+                d = c.diff()
+                gain = d.clip(lower=0).rolling(14).mean()
+                loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
+                rsi = float((100.0 - (100.0 / (1.0 + (gain / loss)))).iloc[-1])
+                return {
+                    "price": float(c.iloc[-1]),
+                    "vwap": vwap,
+                    "ema9": float(c.ewm(span=9).mean().iloc[-1]),
+                    "ema21": float(c.ewm(span=21).mean().iloc[-1]),
+                    "rsi": rsi if not np.isnan(rsi) else 50.0,
+                }
+    except Exception as e:
+        print(f"  [Intraday Warning] {ticker}: {e}")
+
+    if fallback_price and fallback_price > 0:
         return {
-            "price": float(c.iloc[-1]),
-            "vwap": vwap,
-            "ema9": float(c.ewm(span=9).mean().iloc[-1]),
-            "ema21": float(c.ewm(span=21).mean().iloc[-1]),
-            "rsi": rsi if not np.isnan(rsi) else 50.0,
+            "price": float(fallback_price),
+            "vwap": float(fallback_price * 0.999),
+            "ema9": float(fallback_price),
+            "ema21": float(fallback_price * 0.999),
+            "rsi": 50.0,
         }
-    except Exception:
-        return None
+    return None
 
 
 def main():
-    print(f"=== Rs 1 Crore Institutional Quant Desk ({NOW_IST}) ===")
-    state = load_portfolio()
-
-    plan = None
-    if os.path.exists(PLAN_FILE):
-        try:
-            with open(PLAN_FILE, "r") as f:
-                cp = json.load(f)
-            if cp.get("date") == TODAY_STR and cp.get("picks"):
-                plan = cp
-        except Exception:
-            pass
-    if plan is None:
-        plan = build_daily_strategy_plan()
-
-    picks = plan.get("picks", {})
-
-    core_list = [MONEY_MARKET_TICKER, BOND_TICKER] + list(HEDGE_TICKERS.keys())
     try:
-        core_raw = yf.download(core_list, period="5d", auto_adjust=True, progress=False, threads=False)
-        core_closes = extract_field(core_raw, "Close", core_list)
-        etf_prices = {
-            t: float(core_closes[t].dropna().iloc[-1])
-            for t in core_list
-            if t in core_closes.columns and not core_closes[t].dropna().empty
-        }
-    except Exception:
+        print(f"=== Rs 1 Crore Institutional Quant Desk ({NOW_IST}) ===")
+        state = load_portfolio()
+
+        plan = None
+        plan_alert_status = "Reused today's existing plan"
+        if os.path.exists(PLAN_FILE):
+            try:
+                with open(PLAN_FILE, "r", encoding="utf-8") as f:
+                    cp = json.load(f)
+                if cp.get("date") == TODAY_STR and cp.get("picks"):
+                    plan = cp
+            except Exception:
+                pass
+        if plan is None:
+            plan, plan_alert_status = build_daily_strategy_plan()
+
+        picks = plan.get("picks", {})
+
+        core_list = [MONEY_MARKET_TICKER, BOND_TICKER] + list(HEDGE_TICKERS.keys())
         etf_prices = {}
+        try:
+            core_raw = yf.download(core_list, period="5d", auto_adjust=True, progress=False, threads=False)
+            core_closes = extract_field(core_raw, "Close", core_list)
+            for t in core_list:
+                if t in core_closes.columns and not core_closes[t].dropna().empty:
+                    etf_prices[t] = float(core_closes[t].dropna().iloc[-1])
+        except Exception as e:
+            print(f"  [Core ETF Warning] {e}")
 
-    mf_prices = {}
-    for mf_key, mf_q, _ in MUTUAL_FUND_QUERIES:
-        nav, _, _ = fetch_mf_nav(mf_key, mf_q, state["mf_schemes"])
-        if nav:
-            mf_prices[mf_key] = nav
+        mf_prices = {}
+        for mf_key, mf_q, _ in MUTUAL_FUND_QUERIES:
+            nav, _, _ = fetch_mf_nav(mf_key, mf_q, state["mf_schemes"])
+            if nav:
+                mf_prices[mf_key] = nav
 
-    held_equities = [
-        t for t, q in state["holdings"].items() if q > 0 and state["asset_class"].get(t, "Equity") == "Equity"
-    ]
-    intraday = {}
-    for t in list(dict.fromkeys(held_equities + list(picks.keys()))):
-        m = analyze_intraday_15m(t)
-        if m:
-            intraday[t] = m
-            etf_prices[t] = m["price"]
+        held_equities = [
+            t for t, q in state["holdings"].items() if q > 0 and state["asset_class"].get(t, "Equity") == "Equity"
+        ]
+        intraday = {}
+        for t in list(dict.fromkeys(held_equities + list(picks.keys()))):
+            fb_p = picks.get(t, {}).get("last_close") or state["avg_buy"].get(t)
+            m = analyze_intraday_15m(t, fallback_price=fb_p)
+            if m:
+                intraday[t] = m
+                etf_prices[t] = m["price"]
 
-    alerts = []
+        alerts = []
+        rebalance_core_allocations(state, etf_prices, mf_prices, alerts)
 
-    rebalance_core_allocations(state, etf_prices, mf_prices, alerts)
+        def calc_total_eq():
+            val = float(state["cash"])
+            for k, q in state["holdings"].items():
+                if q <= 0:
+                    continue
+                p = etf_prices.get(k) or mf_prices.get(k) or state["avg_buy"].get(k, 0.0)
+                val += float(q) * float(p)
+            return val
 
-    def calc_total_eq():
-        val = state["cash"]
-        for k, q in state["holdings"].items():
-            if q <= 0:
+        cur_eq = calc_total_eq()
+        state["peak_portfolio_value"] = max(float(state.get("peak_portfolio_value", STARTING_CASH)), cur_eq)
+        dd_pct = (cur_eq - state["peak_portfolio_value"]) / state["peak_portfolio_value"]
+        state["circuit_breaker"] = bool(dd_pct <= -CIRCUIT_BREAKER_DD)
+
+        for t in list(held_equities):
+            if t not in intraday:
                 continue
-            p = etf_prices.get(k) or mf_prices.get(k) or state["avg_buy"].get(k, 0.0)
-            val += q * p
-        return val
-
-    cur_eq = calc_total_eq()
-    state["peak_portfolio_value"] = max(float(state.get("peak_portfolio_value", STARTING_CASH)), cur_eq)
-    dd_pct = (cur_eq - state["peak_portfolio_value"]) / state["peak_portfolio_value"]
-    state["circuit_breaker"] = bool(dd_pct <= -CIRCUIT_BREAKER_DD)
-
-    for t in list(held_equities):
-        if t not in intraday:
-            continue
-        qty = state["holdings"][t]
-        m = intraday[t]
-        cur_p = m["price"]
-        avg_p = state["avg_buy"].get(t, cur_p)
-        atr_v = picks.get(t, {}).get("daily_atr", cur_p * 0.02)
-
-        peak_p = max(state["peak_price"].get(t, cur_p), cur_p)
-        state["peak_price"][t] = peak_p
-        dyn_stop = max(state["stop_price"].get(t, 0.0), peak_p - (ATR_STOP_MULT * atr_v))
-        state["stop_price"][t] = round(dyn_stop, 2)
-        targ_p = state["target_price"].get(t, avg_p + (ATR_TARGET_MULT * atr_v))
-
-        exit_reason = None
-        if state["circuit_breaker"]:
-            exit_reason = f"CIRCUIT BREAKER ACTIVE (Portfolio DD {dd_pct*100:.1f}%)"
-        elif cur_p <= dyn_stop:
-            exit_reason = f"ATR TRAILING STOP HIT (Rs {dyn_stop:,.2f})"
-        elif cur_p >= targ_p:
-            exit_reason = f"TAKE-PROFIT TARGET HIT (Rs {targ_p:,.2f})"
-        elif cur_p < m["vwap"] and m["ema9"] < m["ema21"] and cur_p > avg_p * 1.005:
-            exit_reason = "INTRADAY VWAP/EMA BREAKDOWN (Profit Locked)"
-        elif picks.get(t, {}).get("bias") == "BEARISH":
-            exit_reason = "AI ENSEMBLE FLIPPED BEARISH"
-
-        if exit_reason:
-            proceeds = qty * cur_p * (1.0 - COST_RATE)
-            t_pnl = proceeds - (qty * avg_p)
-            state["cash"] += proceeds
-            state["holdings"][t] = 0
-            state["avg_buy"][t] = 0.0
-            for d_map in ("peak_price", "stop_price", "target_price"):
-                state[d_map].pop(t, None)
-            state["trades"].append({
-                "Time": NOW_IST,
-                "Action": "AUTO SELL",
-                "Asset": t,
-                "Qty": qty,
-                "Price (₹)": round(cur_p, 2),
-                "Reason": exit_reason,
-            })
-            alerts.append(f"SOLD {qty} {t} @ Rs {cur_p:,.2f} | P&L Rs {t_pnl:+,.0f} | {exit_reason}")
-
-    if not state["circuit_breaker"]:
-        eq_now = calc_total_eq()
-        active_eq_val = sum(
-            state["holdings"][t] * etf_prices.get(t, state["avg_buy"].get(t, 0.0))
-            for t in state["holdings"]
-            if state["holdings"][t] > 0 and state["asset_class"].get(t) == "Equity"
-        )
-        open_eq_count = sum(
-            1 for t, q in state["holdings"].items() if q > 0 and state["asset_class"].get(t) == "Equity"
-        )
-
-        for t, p_info in sorted(picks.items(), key=lambda x: x[1]["composite"], reverse=True):
-            if open_eq_count >= MAX_OPEN_EQUITIES or active_eq_val >= (eq_now * MAX_EQUITY_BUDGET_W):
-                break
-            if state["holdings"].get(t, 0) > 0 or t not in intraday or p_info["bias"] != "BULLISH":
-                continue
-
+            qty = int(state["holdings"][t])
             m = intraday[t]
             cur_p = m["price"]
-            if not (cur_p > m["vwap"] and m["ema9"] > m["ema21"] and m["rsi"] < 72):
-                continue
+            avg_p = float(state["avg_buy"].get(t, cur_p))
+            atr_v = float(picks.get(t, {}).get("daily_atr", cur_p * 0.02))
 
-            atr_v = max(p_info["daily_atr"], cur_p * 0.01)
-            stop_dist = ATR_STOP_MULT * atr_v
-            kelly_cap_inr = eq_now * max(p_info.get("kelly_weight", 6.0) / 100.0, 0.05)
-            atr_risk_qty = int((eq_now * RISK_PER_TRADE_PCT) // stop_dist)
-            kelly_qty = int(min(kelly_cap_inr, eq_now * MAX_SINGLE_STOCK_W) // cur_p)
-            rem_budget_qty = int(max(0.0, (eq_now * MAX_EQUITY_BUDGET_W) - active_eq_val) // cur_p)
-            buy_qty = min(atr_risk_qty, kelly_qty, rem_budget_qty)
-            if buy_qty <= 0:
-                continue
+            peak_p = max(float(state["peak_price"].get(t, cur_p)), cur_p)
+            state["peak_price"][t] = peak_p
+            dyn_stop = max(float(state["stop_price"].get(t, 0.0)), peak_p - (ATR_STOP_MULT * atr_v))
+            state["stop_price"][t] = round(dyn_stop, 2)
+            targ_p = float(state["target_price"].get(t, avg_p + (ATR_TARGET_MULT * atr_v)))
 
-            needed = buy_qty * cur_p * (1.0 + COST_RATE)
-            redeem_money_market_if_needed(
-                state, needed + (eq_now * CASH_RESERVE_W), etf_prices.get(MONEY_MARKET_TICKER), alerts
+            exit_reason = None
+            if state["circuit_breaker"]:
+                exit_reason = f"CIRCUIT BREAKER ACTIVE (Portfolio DD {dd_pct*100:.1f}%)"
+            elif cur_p <= dyn_stop:
+                exit_reason = f"ATR TRAILING STOP HIT (Rs {dyn_stop:,.2f})"
+            elif cur_p >= targ_p:
+                exit_reason = f"TAKE-PROFIT TARGET HIT (Rs {targ_p:,.2f})"
+            elif cur_p < m["vwap"] and m["ema9"] < m["ema21"] and cur_p > avg_p * 1.005:
+                exit_reason = "INTRADAY VWAP/EMA BREAKDOWN (Profit Locked)"
+            elif picks.get(t, {}).get("bias") == "BEARISH":
+                exit_reason = "AI ENSEMBLE FLIPPED BEARISH"
+
+            if exit_reason:
+                proceeds = float(qty * cur_p * (1.0 - COST_RATE))
+                t_pnl = proceeds - (qty * avg_p)
+                state["cash"] = float(state["cash"] + proceeds)
+                state["holdings"][t] = 0
+                state["avg_buy"][t] = 0.0
+                for d_map in ("peak_price", "stop_price", "target_price"):
+                    state[d_map].pop(t, None)
+                state["trades"].append({
+                    "Time": NOW_IST,
+                    "Action": "AUTO SELL",
+                    "Asset": t,
+                    "Qty": qty,
+                    "Price (₹)": round(cur_p, 2),
+                    "Reason": exit_reason,
+                })
+                alerts.append(f"SOLD {qty} {t} @ Rs {cur_p:,.2f} | P&L Rs {t_pnl:+,.0f} | {exit_reason}")
+
+        if not state["circuit_breaker"]:
+            eq_now = calc_total_eq()
+            active_eq_val = sum(
+                float(state["holdings"][t]) * float(etf_prices.get(t, state["avg_buy"].get(t, 0.0)))
+                for t in state["holdings"]
+                if state["holdings"][t] > 0 and state["asset_class"].get(t) == "Equity"
             )
-            if state["cash"] < needed:
-                continue
+            open_eq_count = sum(
+                1 for t, q in state["holdings"].items() if q > 0 and state["asset_class"].get(t) == "Equity"
+            )
 
-            stop_lvl = round(cur_p - stop_dist, 2)
-            targ_lvl = round(cur_p + (ATR_TARGET_MULT * atr_v), 2)
-            state["cash"] -= needed
-            state["holdings"][t] = buy_qty
-            state["avg_buy"][t] = needed / buy_qty
-            state["asset_class"][t] = "Equity"
-            state["peak_price"][t] = cur_p
-            state["stop_price"][t] = stop_lvl
-            state["target_price"][t] = targ_lvl
-            active_eq_val += needed
-            open_eq_count += 1
+            for t, p_info in sorted(picks.items(), key=lambda x: x[1]["composite"], reverse=True):
+                if open_eq_count >= MAX_OPEN_EQUITIES or active_eq_val >= (eq_now * MAX_EQUITY_BUDGET_W):
+                    break
+                if state["holdings"].get(t, 0) > 0 or t not in intraday or p_info["bias"] != "BULLISH":
+                    continue
 
-            pats = ", ".join(p_info.get("patterns", []))
-            reason = f"AI {p_info['composite']}/100 | Kelly {p_info['kelly_weight']}% | Patterns: {pats} | Stop Rs {stop_lvl} | Target Rs {targ_lvl}"
-            state["trades"].append({
-                "Time": NOW_IST,
-                "Action": "AUTO BUY",
-                "Asset": t,
-                "Qty": buy_qty,
-                "Price (₹)": round(cur_p, 2),
-                "Reason": reason,
-            })
-            alerts.append(f"BOUGHT {buy_qty} {t} @ Rs {cur_p:,.2f} (Rs {needed:,.0f}) | {reason}")
+                m = intraday[t]
+                cur_p = m["price"]
+                if not (cur_p > m["vwap"] and m["ema9"] > m["ema21"] and m["rsi"] < 72):
+                    continue
 
-    sweep_money_market(state, etf_prices.get(MONEY_MARKET_TICKER), calc_total_eq(), alerts)
+                atr_v = max(float(p_info["daily_atr"]), cur_p * 0.01)
+                stop_dist = ATR_STOP_MULT * atr_v
+                kelly_cap_inr = eq_now * max(float(p_info.get("kelly_weight", 6.0)) / 100.0, 0.05)
+                atr_risk_qty = int((eq_now * RISK_PER_TRADE_PCT) // stop_dist)
+                kelly_qty = int(min(kelly_cap_inr, eq_now * MAX_SINGLE_STOCK_W) // cur_p)
+                rem_budget_qty = int(max(0.0, (eq_now * MAX_EQUITY_BUDGET_W) - active_eq_val) // cur_p)
+                buy_qty = min(atr_risk_qty, kelly_qty, rem_budget_qty)
+                if buy_qty <= 0:
+                    continue
 
-    final_val = calc_total_eq()
-    pnl = final_val - STARTING_CASH
-    all_prices = {**etf_prices, **mf_prices}
-    state["risk_metrics"] = compute_portfolio_risk_metrics(state, all_prices, final_val)
-    state["last_run"] = NOW_IST
-    state["latest_signals"] = picks
-    state["equity_history"] = [e for e in state["equity_history"] if e.get("date") != TODAY_STR]
-    state["equity_history"].append({
-        "date": TODAY_STR,
-        "total_value": round(final_val, 2),
-        "cash": round(state["cash"], 2),
-        "pnl": round(pnl, 2),
-    })
+                needed = float(buy_qty * cur_p * (1.0 + COST_RATE))
+                redeem_money_market_if_needed(
+                    state, needed + (eq_now * CASH_RESERVE_W), etf_prices.get(MONEY_MARKET_TICKER), alerts
+                )
+                if state["cash"] < needed:
+                    continue
 
-    if alerts:
-        rm = state["risk_metrics"]
-        risk_line = (
-            f"95% Daily VaR: Rs {rm.get('var_95_inr', 0):,.0f} | Sharpe: {rm.get('sharpe', 0)} | Beta: {rm.get('beta_nifty', 0)}"
-            if rm
-            else "Risk metrics pending"
+                stop_lvl = round(cur_p - stop_dist, 2)
+                targ_lvl = round(cur_p + (ATR_TARGET_MULT * atr_v), 2)
+                state["cash"] = float(state["cash"] - needed)
+                state["holdings"][t] = buy_qty
+                state["avg_buy"][t] = float(needed / buy_qty)
+                state["asset_class"][t] = "Equity"
+                state["peak_price"][t] = cur_p
+                state["stop_price"][t] = stop_lvl
+                state["target_price"][t] = targ_lvl
+                active_eq_val += needed
+                open_eq_count += 1
+
+                pats = ", ".join(p_info.get("patterns", []))
+                reason = f"AI {p_info['composite']}/100 | Kelly {p_info['kelly_weight']}% | Patterns: {pats} | Stop Rs {stop_lvl} | Target Rs {targ_lvl}"
+                state["trades"].append({
+                    "Time": NOW_IST,
+                    "Action": "AUTO BUY",
+                    "Asset": t,
+                    "Qty": buy_qty,
+                    "Price (₹)": round(cur_p, 2),
+                    "Reason": reason,
+                })
+                alerts.append(f"BOUGHT {buy_qty} {t} @ Rs {cur_p:,.2f} (Rs {needed:,.0f}) | {reason}")
+
+        sweep_money_market(state, etf_prices.get(MONEY_MARKET_TICKER), calc_total_eq(), alerts)
+
+        final_val = calc_total_eq()
+        pnl = final_val - STARTING_CASH
+        all_prices = {**etf_prices, **mf_prices}
+        state["risk_metrics"] = compute_portfolio_risk_metrics(state, all_prices, final_val)
+        state["last_run"] = NOW_IST
+        state["latest_signals"] = picks
+        state["equity_history"] = [e for e in state["equity_history"] if e.get("date") != TODAY_STR]
+        state["equity_history"].append({
+            "date": TODAY_STR,
+            "total_value": round(final_val, 2),
+            "cash": round(state["cash"], 2),
+            "pnl": round(pnl, 2),
+        })
+
+        exec_alert_status = "No new executions this cycle"
+        if alerts:
+            rm = state["risk_metrics"]
+            risk_line = (
+                f"95% Daily VaR: Rs {rm.get('var_95_inr', 0):,.0f} | Sharpe: {rm.get('sharpe', 0)} | Beta: {rm.get('beta_nifty', 0)}"
+                if rm
+                else "Risk metrics pending"
+            )
+            body = (
+                f"Time: {NOW_IST}\n"
+                f"Virtual Desk Value: Rs {final_val:,.2f} (P&L: Rs {pnl:+,.2f})\n"
+                f"{risk_line}\n\n"
+                "Executions:\n" + "\n".join(f"- {a}" for a in alerts)
+            )
+            exec_alert_status = send_notifications(f"INR 1Cr Quant Desk: {len(alerts)} Execution(s)", body)
+
+        if (NOW_DT.hour, NOW_DT.minute) >= (15, 15) and state.get("last_daily_summary_date") != TODAY_STR:
+            today_trades = [
+                tr for tr in state["trades"] if str(tr.get("Time", "")).startswith(TODAY_STR)
+            ]
+            summary_lines = [
+                f"- {str(tr.get('Time', '')).split(' ', 1)[-1]} | {tr.get('Action')} {tr.get('Qty')} {tr.get('Asset')} @ Rs {float(tr.get('Price (₹)', 0)):,.2f}"
+                for tr in today_trades
+            ]
+            trades_block = (
+                "\n".join(summary_lines)
+                if summary_lines
+                else "- No trades executed today (held existing positions / cash)."
+            )
+            eod_body = (
+                f"Date: {TODAY_STR} (Sent {NOW_IST})\n"
+                f"Total Trades Today: {len(today_trades)}\n"
+                f"Closing Virtual Equity: Rs {final_val:,.2f} (Total P&L: Rs {pnl:+,.2f})\n"
+                f"Cash Left: Rs {state['cash']:,.2f}\n\n"
+                f"Full Trade Log:\n{trades_block}"
+            )
+            send_notifications(
+                f"INR 1Cr Quant EOD Report ({TODAY_STR}): {len(today_trades)} Trade(s)",
+                eod_body,
+            )
+            state["last_daily_summary_date"] = TODAY_STR
+
+        with open(PORTFOLIO_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2, default=str)
+
+        top_rows = "\n".join(
+            f"| {t} | {p['bias']} | {p['composite']}/100 | {p['kelly_weight']}% | {', '.join(p['patterns'])} |"
+            for t, p in sorted(picks.items(), key=lambda x: x[1]["composite"], reverse=True)[:8]
         )
-        body = (
-            f"Time: {NOW_IST}\n"
-            f"Virtual Desk Value: Rs {final_val:,.2f} (P&L: Rs {pnl:+,.2f})\n"
-            f"{risk_line}\n\n"
-            "Executions:\n" + "\n".join(f"- {a}" for a in alerts)
+        exec_md = "\n".join(f"- {a}" for a in alerts) if alerts else "- No new trades fired on this run."
+        write_step_summary(
+            f"## Quant Desk Run Summary ({NOW_IST})\n\n"
+            f"- **Virtual Desk Value:** Rs {final_val:,.2f} (P&L: Rs {pnl:+,.2f})\n"
+            f"- **Cash Left:** Rs {state['cash']:,.2f} | **Strategy Picks Generated:** {len(picks)}\n"
+            f"- **Alerts:** Plan ({plan_alert_status}) | Executions ({exec_alert_status})\n\n"
+            f"### Top Strategy & Pattern Picks\n\n"
+            f"| Stock | Bias | Score | Quarter-Kelly | Patterns |\n"
+            f"|---|---|---:|---:|---|\n"
+            f"{top_rows}\n\n"
+            f"### Executions This Run\n\n{exec_md}\n"
         )
-        send_notifications(f"INR 1Cr Quant Desk: {len(alerts)} Execution(s)", body)
+        print(f"Done | Value: Rs {final_val:,.2f} | P&L: Rs {pnl:+,.2f} | Picks: {len(picks)}")
 
-    # Consolidated End-of-Day Total Trades Summary (sent once per day at/after 3:15 PM IST)
-    if (NOW_DT.hour, NOW_DT.minute) >= (15, 15) and state.get("last_daily_summary_date") != TODAY_STR:
-        today_trades = [
-            tr for tr in state["trades"] if str(tr.get("Time", "")).startswith(TODAY_STR)
-        ]
-        summary_lines = [
-            f"- {str(tr.get('Time', '')).split(' ', 1)[-1]} | {tr.get('Action')} {tr.get('Qty')} {tr.get('Asset')} @ Rs {float(tr.get('Price (₹)', 0)):,.2f}"
-            for tr in today_trades
-        ]
-        trades_block = (
-            "\n".join(summary_lines)
-            if summary_lines
-            else "- No trades executed today (held existing positions / cash)."
-        )
-        rm = state.get("risk_metrics", {})
-        risk_line = (
-            f"95% Daily VaR: Rs {rm.get('var_95_inr', 0):,.0f} | Sharpe: {rm.get('sharpe', 0)} | Beta: {rm.get('beta_nifty', 0)}"
-            if rm
-            else "Risk metrics pending"
-        )
-        eod_body = (
-            f"Date: {TODAY_STR} (Sent {NOW_IST})\n"
-            f"Total Trades Today: {len(today_trades)}\n"
-            f"Closing Virtual Equity: Rs {final_val:,.2f} (Total P&L: Rs {pnl:+,.2f})\n"
-            f"Cash Left: Rs {state['cash']:,.2f}\n"
-            f"{risk_line}\n\n"
-            f"Full Trade Log:\n{trades_block}"
-        )
-        send_notifications(
-            f"INR 1Cr Quant EOD Report ({TODAY_STR}): {len(today_trades)} Trade(s)",
-            eod_body,
-        )
-        state["last_daily_summary_date"] = TODAY_STR
-
-    with open(PORTFOLIO_FILE, "w") as f:
-        json.dump(state, f, indent=2)
-
-    print(f"Done | Value: Rs {final_val:,.2f} | P&L: Rs {pnl:+,.2f} | Risk: {state['risk_metrics']}")
+    except Exception as exc:
+        tb = traceback.format_exc()
+        write_step_summary(f"## Bot Error ({NOW_IST})\n\n```text\n{tb[-2500:]}\n```\n")
+        print(tb)
+        raise exc
 
 
 if __name__ == "__main__":
