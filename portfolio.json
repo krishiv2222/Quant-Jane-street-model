@@ -1,7 +1,7 @@
 {
   "schema_version": "institutional_1cr_v1",
   "starting_cash": 10000000.0,
-  "cash": 499682.4906201912,
+  "cash": 199523.59041051997,
   "holdings": {
     "MF:NIFTY50_IDX": 3892.968,
     "MF:PARAG_FLEXI": 6228.945,
@@ -10,7 +10,13 @@
     "SILVERBEES.NS": 2125,
     "LAURUSLABS.NS": 412,
     "DIVISLAB.NS": 87,
-    "LIQUIDCASE.NS": 32944
+    "LIQUIDCASE.NS": 4889,
+    "TECHM.NS": 671,
+    "HCLTECH.NS": 431,
+    "SBIN.NS": 549,
+    "BAJFINANCE.NS": 560,
+    "TITAN.NS": 125,
+    "CIPLA.NS": 391
   },
   "avg_buy": {
     "MF:NIFTY50_IDX": 179.81139326087452,
@@ -20,7 +26,13 @@
     "SILVERBEES.NS": 141.1113438873291,
     "LAURUSLABS.NS": 2913.3635000000004,
     "DIVISLAB.NS": 12894.3125,
-    "LIQUIDCASE.NS": 117.72883316802978
+    "LIQUIDCASE.NS": 117.72883316802978,
+    "TECHM.NS": 893.5710000000001,
+    "HCLTECH.NS": 1392.0685044433594,
+    "SBIN.NS": 1093.1102088867187,
+    "BAJFINANCE.NS": 1071.5844088867188,
+    "TITAN.NS": 4799.652582226563,
+    "CIPLA.NS": 1533.8384
   },
   "asset_class": {
     "MF:NIFTY50_IDX": "Mutual Fund",
@@ -30,19 +42,43 @@
     "SILVERBEES.NS": "Commodity Hedge",
     "LAURUSLABS.NS": "Equity",
     "DIVISLAB.NS": "Equity",
-    "LIQUIDCASE.NS": "Money Market"
+    "LIQUIDCASE.NS": "Money Market",
+    "TECHM.NS": "Equity",
+    "HCLTECH.NS": "Equity",
+    "SBIN.NS": "Equity",
+    "BAJFINANCE.NS": "Equity",
+    "TITAN.NS": "Equity",
+    "CIPLA.NS": "Equity"
   },
   "peak_price": {
     "LAURUSLABS.NS": 2923.0,
-    "DIVISLAB.NS": 12943.0
+    "DIVISLAB.NS": 12943.0,
+    "TECHM.NS": 892.5,
+    "HCLTECH.NS": 1390.4000244140625,
+    "SBIN.NS": 1091.800048828125,
+    "BAJFINANCE.NS": 1070.300048828125,
+    "TITAN.NS": 4793.89990234375,
+    "CIPLA.NS": 1532.0
   },
   "stop_price": {
-    "LAURUSLABS.NS": 2763.42,
-    "DIVISLAB.NS": 12392.14
+    "LAURUSLABS.NS": 2908.65,
+    "DIVISLAB.NS": 12875.89,
+    "TECHM.NS": 885.36,
+    "HCLTECH.NS": 1379.28,
+    "SBIN.NS": 1083.07,
+    "BAJFINANCE.NS": 1061.74,
+    "TITAN.NS": 4755.55,
+    "CIPLA.NS": 1519.74
   },
   "target_price": {
     "LAURUSLABS.NS": 3218.78,
-    "DIVISLAB.NS": 13839.0
+    "DIVISLAB.NS": 13839.0,
+    "TECHM.NS": 908.57,
+    "HCLTECH.NS": 1415.43,
+    "SBIN.NS": 1111.45,
+    "BAJFINANCE.NS": 1089.57,
+    "TITAN.NS": 4880.19,
+    "CIPLA.NS": 1559.58
   },
   "mf_schemes": {
     "MF:NIFTY50_IDX": {
@@ -118,6 +154,102 @@
       "Qty": 32944,
       "Price (\u20b9)": 117.67,
       "Reason": "Treasury Cash Sweep into Overnight Money Market (LIQUIDCASE.NS)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MM REDEEM",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 2548,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Engine B Liquidity Release (5% Core MM Floor Preserved)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MICRO BUY",
+      "Asset": "TECHM.NS",
+      "Qty": 671,
+      "Price (\u20b9)": 892.5,
+      "Reason": "Engine B [VWAP_PULLBACK] | AI 68.3/100 | RSI 47 | 50% Book @ Rs 899.19 | Stop Rs 885.36 | Target Rs 908.57"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MM REDEEM",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 5100,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Engine B Liquidity Release (5% Core MM Floor Preserved)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MICRO BUY",
+      "Asset": "HCLTECH.NS",
+      "Qty": 431,
+      "Price (\u20b9)": 1390.4,
+      "Reason": "Engine B [VWAP_PULLBACK] | AI 65.4/100 | RSI 66 | 50% Book @ Rs 1400.83 | Stop Rs 1379.28 | Target Rs 1415.43"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MM REDEEM",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 5103,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Engine B Liquidity Release (5% Core MM Floor Preserved)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MICRO BUY",
+      "Asset": "SBIN.NS",
+      "Qty": 549,
+      "Price (\u20b9)": 1091.8,
+      "Reason": "Engine B [VWAP_PULLBACK] | AI 61.9/100 | RSI 45 | 50% Book @ Rs 1099.99 | Stop Rs 1083.07 | Target Rs 1111.45"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MM REDEEM",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 5103,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Engine B Liquidity Release (5% Core MM Floor Preserved)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MICRO BUY",
+      "Asset": "BAJFINANCE.NS",
+      "Qty": 560,
+      "Price (\u20b9)": 1070.3,
+      "Reason": "Engine B [VWAP_PULLBACK] | AI 58.8/100 | RSI 41 | 50% Book @ Rs 1078.33 | Stop Rs 1061.74 | Target Rs 1089.57"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MM REDEEM",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 5102,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Engine B Liquidity Release (5% Core MM Floor Preserved)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MICRO BUY",
+      "Asset": "TITAN.NS",
+      "Qty": 125,
+      "Price (\u20b9)": 4793.9,
+      "Reason": "Engine B [VWAP_PULLBACK] | AI 58.7/100 | RSI 42 | 50% Book @ Rs 4829.85 | Stop Rs 4755.55 | Target Rs 4880.19"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MM REDEEM",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 5099,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Engine B Liquidity Release (5% Core MM Floor Preserved)"
+    },
+    {
+      "Time": "2026-12-26 13:46 IST",
+      "Action": "MICRO BUY",
+      "Asset": "CIPLA.NS",
+      "Qty": 391,
+      "Price (\u20b9)": 1532.0,
+      "Reason": "Engine B [MEAN_REVERSION_SCALP] | AI 58.2/100 | RSI 25 | 50% Book @ Rs 1543.49 | Stop Rs 1519.74 | Target Rs 1559.58"
     }
   ],
   "equity_history": [
@@ -132,157 +264,272 @@
       "total_value": 9991062.92,
       "cash": 499682.49,
       "pnl": -8937.08
+    },
+    {
+      "date": "2026-12-26",
+      "total_value": 9985098.27,
+      "cash": 199523.59,
+      "pnl": -14901.73
     }
   ],
   "latest_signals": {
-    "BOSCHLTD.NS": {
+    "CIPLA.NS": {
       "bias": "BULLISH",
-      "ai_prob": 78.3,
-      "news": 0.0,
-      "composite": 67.9,
-      "kelly_weight": 12.0,
-      "daily_atr": 142.21,
+      "ai_prob": 56.5,
+      "news": 0.32,
+      "composite": 58.2,
+      "kelly_weight": 8.0,
+      "daily_atr": 37.29,
+      "last_close": 1536.6,
       "patterns": [
         "Golden Trend"
       ]
     },
-    "LAURUSLABS.NS": {
+    "INDUSINDBK.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 37.3,
+      "news": 0.06,
+      "composite": 45.1,
+      "kelly_weight": 3.5,
+      "daily_atr": 29.9,
+      "last_close": 1015.2,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "SUNPHARMA.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 35.7,
+      "news": 0.39,
+      "composite": 47.5,
+      "kelly_weight": 4.02,
+      "daily_atr": 44.74,
+      "last_close": 2130.5,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "HCLTECH.NS": {
       "bias": "BULLISH",
-      "ai_prob": 76.9,
-      "news": 0.09,
-      "composite": 68.1,
-      "kelly_weight": 12.0,
-      "daily_atr": 79.79,
+      "ai_prob": 68.5,
+      "news": 0.37,
+      "composite": 65.4,
+      "kelly_weight": 8.0,
+      "daily_atr": 47.27,
+      "last_close": 1394.0,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "TECHM.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 66.3,
+      "news": 0.48,
+      "composite": 68.3,
+      "kelly_weight": 8.0,
+      "daily_atr": 28.62,
+      "last_close": 890.7,
+      "patterns": [
+        "Oversold Z-Score (-1.8)",
+        "Golden Trend"
+      ]
+    },
+    "DRREDDY.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 41.2,
+      "news": 0.11,
+      "composite": 47.7,
+      "kelly_weight": 4.09,
+      "daily_atr": 34.63,
+      "last_close": 1329.5,
       "patterns": [
         "Golden Trend"
       ]
     },
     "HAL.NS": {
       "bias": "BULLISH",
-      "ai_prob": 60.1,
-      "news": 0.35,
-      "composite": 61.3,
-      "kelly_weight": 9.8,
-      "daily_atr": 154.39,
-      "patterns": [
-        "Golden Trend"
-      ]
-    },
-    "GLENMARK.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 71.0,
-      "news": -0.01,
-      "composite": 63.4,
-      "kelly_weight": 10.62,
-      "daily_atr": 103.21,
-      "patterns": [
-        "Golden Trend"
-      ]
-    },
-    "SUNPHARMA.NS": {
-      "bias": "BEARISH",
-      "ai_prob": 19.3,
-      "news": 0.32,
-      "composite": 36.5,
-      "kelly_weight": 0.06,
-      "daily_atr": 44.74,
-      "patterns": [
-        "Golden Trend"
-      ]
-    },
-    "BSE.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 50.9,
-      "news": 0.33,
-      "composite": 56.5,
-      "kelly_weight": 7.9,
-      "daily_atr": 126.87,
-      "patterns": [
-        "Bollinger Squeeze",
-        "Golden Trend"
-      ]
-    },
-    "BIOCON.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 39.9,
-      "news": 0.25,
-      "composite": 48.0,
-      "kelly_weight": 4.57,
-      "daily_atr": 10.82,
-      "patterns": [
-        "Golden Trend"
-      ]
-    },
-    "FORTIS.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 58.8,
+      "ai_prob": 50.5,
       "news": 0.27,
-      "composite": 59.5,
-      "kelly_weight": 9.09,
-      "daily_atr": 25.31,
+      "composite": 54.5,
+      "kelly_weight": 6.79,
+      "daily_atr": 154.39,
+      "last_close": 5678.0,
       "patterns": [
         "Golden Trend"
       ]
     },
-    "DIVISLAB.NS": {
+    "BEL.NS": {
       "bias": "BULLISH",
-      "ai_prob": 66.4,
-      "news": 0.23,
-      "composite": 64.5,
-      "kelly_weight": 11.06,
-      "daily_atr": 278.43,
+      "ai_prob": 47.1,
+      "news": 0.27,
+      "composite": 54.9,
+      "kelly_weight": 6.95,
+      "daily_atr": 10.17,
+      "last_close": 412.4,
       "patterns": [
         "Bollinger Squeeze",
         "Golden Trend"
       ]
     },
-    "SWIGGY.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 44.2,
-      "news": -0.04,
-      "composite": 46.9,
-      "kelly_weight": 4.13,
-      "daily_atr": 12.3,
+    "SBIN.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 57.5,
+      "news": 0.4,
+      "composite": 61.9,
+      "kelly_weight": 8.0,
+      "daily_atr": 22.36,
+      "last_close": 1092.0,
       "patterns": [
+        "Hammer Reversal",
         "Golden Trend"
       ]
     },
-    "KALYANKJIL.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 46.7,
-      "news": 0.15,
-      "composite": 51.8,
-      "kelly_weight": 6.05,
-      "daily_atr": 25.28,
+    "TITAN.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 54.3,
+      "news": 0.26,
+      "composite": 58.7,
+      "kelly_weight": 8.0,
+      "daily_atr": 112.1,
+      "last_close": 4776.0,
       "patterns": [
         "Bollinger Squeeze",
         "Golden Trend"
       ]
     },
-    "INDUSINDBK.NS": {
+    "INFY.NS": {
       "bias": "BULLISH",
-      "ai_prob": 68.8,
-      "news": 0.14,
-      "composite": 63.9,
-      "kelly_weight": 10.82,
-      "daily_atr": 29.9,
+      "ai_prob": 55.7,
+      "news": 0.51,
+      "composite": 59.7,
+      "kelly_weight": 8.0,
+      "daily_atr": 32.02,
+      "last_close": 1083.5,
       "patterns": [
         "Golden Trend"
+      ]
+    },
+    "AXISBANK.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 45.0,
+      "news": 0.4,
+      "composite": 55.0,
+      "kelly_weight": 6.99,
+      "daily_atr": 24.66,
+      "last_close": 1393.3,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "ITC.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 47.4,
+      "news": 0.17,
+      "composite": 54.0,
+      "kelly_weight": 6.6,
+      "daily_atr": 6.22,
+      "last_close": 296.5,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "BAJFINANCE.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 52.6,
+      "news": 0.36,
+      "composite": 58.8,
+      "kelly_weight": 8.0,
+      "daily_atr": 26.56,
+      "last_close": 1075.0,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Golden Trend"
+      ]
+    },
+    "TCS.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 36.4,
+      "news": 0.33,
+      "composite": 47.2,
+      "kelly_weight": 3.9,
+      "daily_atr": 65.11,
+      "last_close": 2474.9,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "ASIANPAINT.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 52.1,
+      "news": 0.31,
+      "composite": 58.7,
+      "kelly_weight": 8.0,
+      "daily_atr": 56.09,
+      "last_close": 2470.0,
+      "patterns": [
+        "Oversold Z-Score (-2.0)",
+        "Golden Trend"
+      ]
+    },
+    "DLF.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 43.0,
+      "news": 0.18,
+      "composite": 54.7,
+      "kelly_weight": 6.89,
+      "daily_atr": 17.69,
+      "last_close": 779.2,
+      "patterns": [
+        "Bollinger Squeeze",
+        "Oversold Z-Score (-1.7)",
+        "Golden Trend"
+      ]
+    },
+    "WIPRO.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 68.2,
+      "news": 0.37,
+      "composite": 63.6,
+      "kelly_weight": 8.0,
+      "daily_atr": 5.06,
+      "last_close": 182.13,
+      "patterns": [
+        "Range Scalp"
       ]
     }
   },
   "risk_metrics": {
-    "var_95_pct": -0.7,
-    "var_95_inr": 69882.0,
-    "cvar_95_pct": -1.26,
-    "cvar_95_inr": 125730.0,
-    "ann_vol_pct": 8.8,
-    "sharpe": 1.8,
-    "sortino": 2.48,
-    "beta_nifty": 0.34
+    "var_95_pct": -1.12,
+    "var_95_inr": 112013.0,
+    "cvar_95_pct": -1.73,
+    "cvar_95_inr": 172683.0,
+    "ann_vol_pct": 12.97,
+    "sharpe": 1.41,
+    "sortino": 2.09,
+    "beta_nifty": 0.67
   },
   "peak_portfolio_value": 10002045.65968062,
   "circuit_breaker": false,
   "last_daily_summary_date": "2026-12-25",
-  "last_run": "2026-12-25 22:21 IST"
+  "last_run": "2026-12-26 13:46 IST",
+  "scaled_out": {
+    "TECHM.NS": false,
+    "HCLTECH.NS": false,
+    "SBIN.NS": false,
+    "BAJFINANCE.NS": false,
+    "TITAN.NS": false,
+    "CIPLA.NS": false
+  },
+  "entry_strategy": {
+    "TECHM.NS": "VWAP_PULLBACK",
+    "HCLTECH.NS": "VWAP_PULLBACK",
+    "SBIN.NS": "VWAP_PULLBACK",
+    "BAJFINANCE.NS": "VWAP_PULLBACK",
+    "TITAN.NS": "VWAP_PULLBACK",
+    "CIPLA.NS": "MEAN_REVERSION_SCALP"
+  },
+  "engine_b_peak_pnl": 8206.050499999841,
+  "realized_micro_pnl": 0.0
 }
