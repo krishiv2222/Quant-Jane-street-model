@@ -1,20 +1,18 @@
-import concurrent.futures
 import io
 import json
 import os
 import re
-import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import requests
 import streamlit as st
 import yfinance as yf
-from plotly.subplots import make_subplots
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 try:
@@ -24,1136 +22,764 @@ except ImportError:
     HAS_GENAI = False
 
 # ==============================================================================
-# 1. CONFIG & CLEAN FINTECH THEME
+# 1. APP CONFIG & CONSTANTS
 # ==============================================================================
-GITHUB_REPO = "krishiv2222/Quant-Jane-street-model"
-GITHUB_BRANCH = "main"
+st.set_page_config(page_title="₹1Cr Quant Desk", page_icon="🔴", layout="wide")
+
+REPO_RAW_BASE = "https://raw.githubusercontent.com/krishiv2222/Quant-Jane-street-model/main"
+PORTFOLIO_FILE = "portfolio.json"
+PLAN_FILE = "daily_plan.json"
+STARTING_CASH_DEFAULT = 10_000_000.0
 IST = timezone(timedelta(hours=5, minutes=30))
 
-st.set_page_config(
-    page_title="₹1Cr Quant AI Desk",
-    page_icon="🏛️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-st.markdown(
-    """
-    <style>
-    .stApp { background-color: #0b1120; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    section[data-testid="stSidebar"] { background-color: #0f172a; border-right: 1px solid #1e293b; }
-    h1, h2, h3 { color: #f8fafc !important; font-weight: 700 !important; letter-spacing: -0.3px; }
-    div[data-testid="stMetric"] { background-color: #131c31; border: 1px solid #1e293b; border-radius: 12px; padding: 14px 16px; }
-    .clean-card { background-color: #131c31; border: 1px solid #1e293b; border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; }
-    .live-pill { display: inline-block; background: rgba(16,185,129,0.15); color: #34d399; border: 1px solid rgba(16,185,129,0.35); padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-    .warn-pill { display: inline-block; background: rgba(244,63,94,0.15); color: #fb7185; border: 1px solid rgba(244,63,94,0.35); padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-    .badge-buy { background: rgba(16,185,129,0.16); color: #34d399; padding: 3px 9px; border-radius: 6px; font-weight: 700; font-size: 12px; }
-    .badge-sell { background: rgba(244,63,94,0.16); color: #fb7185; padding: 3px 9px; border-radius: 6px; font-weight: 700; font-size: 12px; }
-    .badge-core { background: rgba(56,189,248,0.16); color: #38bdf8; padding: 3px 9px; border-radius: 6px; font-weight: 700; font-size: 12px; }
-    .news-card { background-color: #131c31; border: 1px solid #1e293b; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; }
-    .news-card a { color: #60a5fa; text-decoration: none; font-weight: 600; font-size: 15px; }
-    .news-meta { color: #94a3b8; font-size: 12px; margin-top: 6px; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-FALLBACK_STOCKS = [
-    ("LIQUIDCASE", "Zerodha Nifty 1D Rate Liquid ETF (Money Market)"),
-    ("LTGILTBEES", "Nippon India 8-13 Yr G-Sec Long Term Gilt"),
-    ("NIFTYBEES", "Nippon India ETF Nifty 50 BeES"),
-    ("GOLDBEES", "Nippon India ETF Gold BeES"),
-    ("SILVERBEES", "Nippon India Silver ETF"),
-    ("RELIANCE", "Reliance Industries Limited"),
-    ("TCS", "Tata Consultancy Services Limited"),
-    ("HDFCBANK", "HDFC Bank Limited"),
-    ("ICICIBANK", "ICICI Bank Limited"),
-    ("BHARTIARTL", "Bharti Airtel Limited"),
-    ("SBIN", "State Bank of India"),
-    ("INFY", "Infosys Limited"),
-    ("ITC", "ITC Limited"),
-    ("LT", "Larsen & Toubro Limited"),
-    ("BAJFINANCE", "Bajaj Finance Limited"),
-    ("SUNPHARMA", "Sun Pharmaceutical Industries Limited"),
-    ("HAL", "Hindustan Aeronautics Limited"),
-    ("TRENT", "Trent Limited"),
-    ("TATAMOTORS", "Tata Motors Limited"),
-    ("TATASTEEL", "Tata Steel Limited"),
-    ("WIPRO", "Wipro Limited"),
-    ("MARUTI", "Maruti Suzuki India Limited"),
-    ("ADANIENT", "Adani Enterprises Limited"),
-]
-
-COMMON_US_TICKERS = {"AAPL", "NVDA", "TSLA", "MSFT", "GOOGL", "AMZN", "META", "NFLX", "AMD", "JPM", "AXP"}
-CHAT_STOPWORDS = {
-    "THE", "AND", "FOR", "ARE", "BUT", "NOT", "YOU", "ALL", "CAN", "HAD", "HER", "WAS", "ONE", "OUR", "OUT",
-    "DAY", "GET", "HAS", "HIM", "HIS", "HOW", "MAN", "NEW", "NOW", "OLD", "SEE", "TWO", "WAY", "WHO", "BOY",
-    "DID", "ITS", "LET", "PUT", "SAY", "SHE", "TOO", "USE", "WHY", "BUY", "SELL", "HOLD", "WHAT", "WHEN",
-    "WITH", "FROM", "THIS", "THAT", "HAVE", "WILL", "YOUR", "BEST", "GOOD", "RISK", "PLAN", "FUND", "GOLD",
-    "BANK", "CASH", "MARKET", "STOCK", "STOCKS", "TRADE", "TRADES", "PROFIT", "LOSS", "PRICE", "TODAY",
-    "ABOUT", "EXPLAIN", "TELL", "GIVE", "SHOW", "CHECK", "SHOULD", "WOULD", "COULD", "VAR", "CVAR", "RSI",
-    "EMA", "SMA", "ATR", "VWAP", "BETA", "SHARPE", "KELLY", "NIFTY", "SENSEX", "INDIA", "INDIAN", "MUTUAL",
-    "MONEY", "BOND", "BONDS", "CRORE", "LAKH", "PORTFOLIO", "STRATEGY", "PATTERN", "PATTERNS", "HIGH", "LOW",
-    "COMPARE", "PLATFORM", "PLATFORMS", "VS", "VERSUS",
+POPULAR_NAME_MAP = {
+    "reliance": "RELIANCE.NS", "jio": "RELIANCE.NS", "jiofin": "JIOFIN.NS",
+    "infosys": "INFY.NS", "infy": "INFY.NS", "tcs": "TCS.NS",
+    "hdfc": "HDFCBANK.NS", "hdfcbank": "HDFCBANK.NS", "icici": "ICICIBANK.NS",
+    "sbi": "SBIN.NS", "airtel": "BHARTIARTL.NS", "bharti": "BHARTIARTL.NS",
+    "itc": "ITC.NS", "l&t": "LT.NS", "larsen": "LT.NS",
+    "bajaj": "BAJFINANCE.NS", "maruti": "MARUTI.NS", "tatamotors": "TATAMOTORS.NS",
+    "tata motors": "TATAMOTORS.NS", "tatasteel": "TATASTEEL.NS", "wipro": "WIPRO.NS",
+    "hcl": "HCLTECH.NS", "sunpharma": "SUNPHARMA.NS", "titan": "TITAN.NS",
+    "axis": "AXISBANK.NS", "kotak": "KOTAKBANK.NS", "adani": "ADANIENT.NS",
+    "zomato": "ZOMATO.NS", "trent": "TRENT.NS", "hal": "HAL.NS", "bel": "BEL.NS",
+    "gold": "GOLDBEES.NS", "silver": "SILVERBEES.NS", "liquid": "LIQUIDCASE.NS",
+    "nifty": "^NSEI", "sensex": "^BSESN", "banknifty": "^NSEBANK",
 }
 
-FINANCE_GLOSSARY = {
-    "kelly": "**Quarter-Kelly Formula:** Full Kelly is `f* = (p·b - (1 - p)) / b`, where `p` is win probability and `b` is reward-to-risk ratio (`1.75` here). Institutions scale it by **0.25 (Quarter-Kelly)** to capture compounding while cutting drawdowns.",
-    "var": "**Value at Risk (95% VaR) & CVaR:** 95% Daily VaR estimates the worst loss expected on a normal day (19 out of 20 trading days). **CVaR (Expected Shortfall)** averages losses on the worst 5% crash days.",
-    "sharpe": "**Sharpe & Sortino Ratios:** **Sharpe** = `(Return - Risk-Free Rate) / Total Volatility`. **Sortino** only penalizes downside volatility, ignoring upside rallies.",
-    "vwap": "**VWAP (Volume-Weighted Average Price):** The average price paid throughout the day weighted by volume. Trading above intraday VWAP signals net institutional buying pressure.",
-    "atr": "**ATR (Average True Range):** Measures a stock's average daily price swing in ₹. Your desk uses `2.0 × ATR` for trailing stop-losses and `3.5 × ATR` for take-profit targets.",
-    "rsi": "**RSI (Relative Strength Index, 14-period):** Momentum oscillator from 0 to 100. Above 70 indicates overbought conditions; below 30 indicates oversold conditions.",
-    "beta": "**Portfolio Beta (vs Nifty 50):** Measures market sensitivity. A Beta of `1.0` moves in lockstep with Nifty 50; `0.5` means half as much swing during market drops.",
-    "circuit breaker": "**Drawdown Circuit Breaker:** If your ₹1 Crore portfolio drops **6%** from its peak equity, the bot halts new equity buys and shifts capital into Money Market (`LIQUIDCASE.NS`) and Gold.",
-}
-
-for key, default in [
-    ("selected_trade_idx", None),
-    ("chat_history", []),
-    ("chart_ticker", "RELIANCE.NS"),
-    ("user_gemini_key", ""),
-    ("gemini_route_cache", {}),
-]:
-    st.session_state.setdefault(key, default)
+CORE_ASSET_CLASSES = {"Mutual Fund", "Govt Bond", "Commodity Hedge", "Money Market"}
 
 
 # ==============================================================================
-# 2. TIMEOUT HELPER, DATA LOADERS & LIVE GITHUB SYNC
+# 2. DATA LOADERS & LIVE MARKET PRICING
 # ==============================================================================
-def run_with_timeout(fn, timeout_sec):
-    ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    fut = ex.submit(fn)
+@st.cache_data(ttl=60, show_spinner=False)
+def load_json_fresh(filename):
+    """Tries fresh GitHub raw first so Actions updates appear immediately, then falls back to disk."""
     try:
-        return fut.result(timeout=timeout_sec)
-    finally:
-        ex.shutdown(wait=False, cancel_futures=True)
-
-
-def fmt_inr(val):
-    val = float(val or 0.0)
-    if abs(val) >= 1e7:
-        return f"₹{val/1e7:,.2f} Cr"
-    if abs(val) >= 1e5:
-        return f"₹{val/1e5:,.2f} L"
-    return f"₹{val:,.2f}"
-
-
-@st.cache_data(ttl=20)
-def fetch_repo_json(filename):
-    url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{filename}?t={int(time.time() // 20)}"
-    try:
-        r = requests.get(url, timeout=4)
+        r = requests.get(f"{REPO_RAW_BASE}/{filename}", params={"t": int(datetime.now().timestamp() // 60)}, timeout=6)
         if r.status_code == 200:
-            return r.json(), "GitHub Live"
+            return r.json()
     except Exception:
         pass
     if os.path.exists(filename):
         try:
-            with open(filename, "r") as f:
-                return json.load(f), "Local File"
+            with open(filename, "r", encoding="utf-8") as f:
+                return json.load(f)
         except Exception:
             pass
-    return None, "Pending"
+    return {}
 
 
-def flatten_ohlcv(df):
-    if df is None or df.empty:
-        return pd.DataFrame()
-    df = df.copy()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df.loc[:, ~df.columns.duplicated()]
-    df = df[~df.index.duplicated(keep="last")].sort_index()
-    return df.dropna(subset=["Close"]) if "Close" in df.columns else df
+@st.cache_data(ttl=120, show_spinner=False)
+def fetch_live_market_prices(tickers_tuple):
+    tickers = [t for t in tickers_tuple if t and not t.startswith("MF:")]
+    prices = {}
+    if not tickers:
+        return prices
+    try:
+        raw = yf.download(tickers, period="5d", auto_adjust=True, progress=False, threads=False)
+        if raw is None or raw.empty:
+            return prices
+        if isinstance(raw.columns, pd.MultiIndex):
+            closes = raw["Close"] if "Close" in raw.columns.get_level_values(0) else pd.DataFrame()
+        elif "Close" in raw.columns:
+            closes = raw[["Close"]].copy()
+            if len(tickers) == 1:
+                closes.columns = [tickers[0]]
+        else:
+            closes = pd.DataFrame()
+
+        if isinstance(closes, pd.Series):
+            closes = closes.to_frame(name=tickers[0])
+        for t in tickers:
+            if t in closes.columns:
+                s = closes[t].dropna()
+                if not s.empty:
+                    prices[t] = float(s.iloc[-1])
+    except Exception:
+        pass
+    return prices
 
 
-def extract_close_df(raw, expected):
-    if raw is None or raw.empty:
-        return pd.DataFrame()
-    if isinstance(raw.columns, pd.MultiIndex):
-        closes = raw["Close"] if "Close" in raw.columns.get_level_values(0) else raw
-    elif "Close" in raw.columns:
-        closes = raw[["Close"]].copy()
-        if len(expected) == 1:
-            closes.columns = [expected[0]]
-    else:
-        closes = raw
-    if isinstance(closes, pd.Series):
-        closes = closes.to_frame(name=expected[0])
-    return closes.dropna(axis=1, how="all").ffill()
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_live_mf_nav(code):
+    if not code:
+        return None
+    try:
+        r = requests.get(f"https://api.mfapi.in/mf/{code}/latest", timeout=6)
+        if r.status_code == 200 and r.json().get("data"):
+            return float(r.json()["data"][0]["nav"])
+    except Exception:
+        pass
+    return None
 
 
-@st.cache_data(ttl=86400)
-def load_nse_stock_list():
-    if os.path.exists("EQUITY_L.csv"):
-        try:
-            df = pd.read_csv("EQUITY_L.csv")
-            df.columns = [c.strip().upper() for c in df.columns]
-            out = df[["SYMBOL", "NAME OF COMPANY"]].dropna().copy()
-            out["SYMBOL"] = out["SYMBOL"].astype(str).str.strip()
-            out["NAME OF COMPANY"] = out["NAME OF COMPANY"].astype(str).str.strip()
-            etf_df = pd.DataFrame(FALLBACK_STOCKS[:5], columns=["SYMBOL", "NAME OF COMPANY"])
-            out = pd.concat([etf_df, out], ignore_index=True).drop_duplicates(subset=["SYMBOL"])
-            out["TICKER"] = out["SYMBOL"] + ".NS"
-            return out, True
-        except Exception:
-            pass
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_all_nse_stocks():
+    base_etfs = pd.DataFrame([
+        {"SYMBOL": "LIQUIDCASE", "NAME OF COMPANY": "Zerodha Nifty 1D Rate Liquid ETF (Money Market)", "TICKER": "LIQUIDCASE.NS"},
+        {"SYMBOL": "LTGILTBEES", "NAME OF COMPANY": "Nippon India 8-13 Yr G-Sec Long Term Gilt", "TICKER": "LTGILTBEES.NS"},
+        {"SYMBOL": "NIFTYBEES", "NAME OF COMPANY": "Nippon India ETF Nifty 50 BeES", "TICKER": "NIFTYBEES.NS"},
+        {"SYMBOL": "GOLDBEES", "NAME OF COMPANY": "Nippon India ETF Gold BeES", "TICKER": "GOLDBEES.NS"},
+        {"SYMBOL": "SILVERBEES", "NAME OF COMPANY": "Nippon India Silver ETF", "TICKER": "SILVERBEES.NS"},
+    ])
     try:
         r = requests.get(
             "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
             headers={"User-Agent": "Mozilla/5.0"},
-            timeout=5,
+            timeout=10,
         )
         r.raise_for_status()
         df = pd.read_csv(io.BytesIO(r.content))
         df.columns = [c.strip().upper() for c in df.columns]
-        out = df[["SYMBOL", "NAME OF COMPANY"]].dropna().copy()
-        out["SYMBOL"] = out["SYMBOL"].astype(str).str.strip()
-        out["NAME OF COMPANY"] = out["NAME OF COMPANY"].astype(str).str.strip()
-        etf_df = pd.DataFrame(FALLBACK_STOCKS[:5], columns=["SYMBOL", "NAME OF COMPANY"])
-        out = pd.concat([etf_df, out], ignore_index=True).drop_duplicates(subset=["SYMBOL"])
-        out["TICKER"] = out["SYMBOL"] + ".NS"
-        return out, True
+        if "SYMBOL" in df.columns and "NAME OF COMPANY" in df.columns:
+            out = df[["SYMBOL", "NAME OF COMPANY"]].dropna().copy()
+            out["SYMBOL"] = out["SYMBOL"].astype(str).str.strip()
+            out["TICKER"] = out["SYMBOL"] + ".NS"
+            return pd.concat([base_etfs, out], ignore_index=True).drop_duplicates(subset=["SYMBOL"])
     except Exception:
-        fb = pd.DataFrame(FALLBACK_STOCKS, columns=["SYMBOL", "NAME OF COMPANY"])
-        fb["TICKER"] = fb["SYMBOL"] + ".NS"
-        return fb, False
+        pass
+    return base_etfs
 
 
-@st.cache_data(ttl=60)
-def fetch_live_prices(tickers, mf_schemes):
-    prices = {}
-    mkt = [t for t in tickers if not t.startswith("MF:")]
-    if mkt:
+def compute_live_portfolio_snapshot(state):
+    """Builds live mark-to-market valuations and active profit rows for Engine A & Engine B."""
+    starting_cash = float(state.get("starting_cash", STARTING_CASH_DEFAULT))
+    cash = float(state.get("cash", starting_cash))
+    holdings = state.get("holdings", {}) or {}
+    avg_buy = state.get("avg_buy", {}) or {}
+    asset_class = state.get("asset_class", {}) or {}
+    stop_price = state.get("stop_price", {}) or {}
+    target_price = state.get("target_price", {}) or {}
+    scaled_out = state.get("scaled_out", {}) or {}
+    entry_strategy = state.get("entry_strategy", {}) or {}
+    mf_schemes = state.get("mf_schemes", {}) or {}
+
+    active_assets = [k for k, q in holdings.items() if float(q) > 0]
+    market_prices = fetch_live_market_prices(tuple(sorted(active_assets)))
+
+    rows = []
+    for asset in active_assets:
+        qty = float(holdings[asset])
+        avg_p = float(avg_buy.get(asset, 0.0))
+        cls_name = asset_class.get(asset, "Mutual Fund" if asset.startswith("MF:") else "Equity")
+
+        if asset.startswith("MF:"):
+            code = mf_schemes.get(asset, {}).get("code")
+            live_p = fetch_live_mf_nav(code) or avg_p
+            display_name = mf_schemes.get(asset, {}).get("name", asset)
+        else:
+            live_p = market_prices.get(asset, avg_p)
+            display_name = asset
+
+        invested = qty * avg_p
+        live_val = qty * live_p
+        active_pnl = live_val - invested
+        active_pct = (active_pnl / invested * 100.0) if invested > 0 else 0.0
+        sleeve = "Engine A — Core (40%)" if cls_name in CORE_ASSET_CLASSES else "Engine B — Active Micro (60%)"
+
+        rows.append({
+            "Asset": asset,
+            "Display": display_name,
+            "Sleeve": sleeve,
+            "Class": cls_name,
+            "Strategy": entry_strategy.get(asset, "Long-Term Core" if sleeve.startswith("Engine A") else "Active Quant"),
+            "Qty": round(qty, 3) if asset.startswith("MF:") else int(round(qty)),
+            "Avg Buy (₹)": round(avg_p, 2),
+            "Live Price (₹)": round(live_p, 2),
+            "Invested (₹)": round(invested, 2),
+            "Live Value (₹)": round(live_val, 2),
+            "Active Profit (₹)": round(active_pnl, 2),
+            "Return (%)": round(active_pct, 2),
+            "50% Booked": "Yes" if scaled_out.get(asset) else "No",
+            "Stop (₹)": round(float(stop_price[asset]), 2) if asset in stop_price else None,
+            "Target (₹)": round(float(target_price[asset]), 2) if asset in target_price else None,
+        })
+
+    df = pd.DataFrame(rows)
+    total_invested = float(df["Invested (₹)"].sum()) if not df.empty else 0.0
+    total_holdings_val = float(df["Live Value (₹)"].sum()) if not df.empty else 0.0
+    total_active_pnl = float(df["Active Profit (₹)"].sum()) if not df.empty else 0.0
+    total_active_pct = (total_active_pnl / total_invested * 100.0) if total_invested > 0 else 0.0
+
+    total_value = cash + total_holdings_val
+    total_net_pnl = total_value - starting_cash
+    total_net_pct = (total_net_pnl / starting_cash * 100.0) if starting_cash > 0 else 0.0
+    realized_micro_pnl = float(state.get("realized_micro_pnl", 0.0))
+
+    eng_b_df = df[df["Sleeve"].str.startswith("Engine B")].copy() if not df.empty else pd.DataFrame()
+    eng_a_df = df[df["Sleeve"].str.startswith("Engine A")].copy() if not df.empty else pd.DataFrame()
+
+    eng_b_val = float(eng_b_df["Live Value (₹)"].sum()) if not eng_b_df.empty else 0.0
+    eng_b_pnl = float(eng_b_df["Active Profit (₹)"].sum()) if not eng_b_df.empty else 0.0
+    eng_a_val = float(eng_a_df["Live Value (₹)"].sum()) if not eng_a_df.empty else 0.0
+    eng_a_pnl = float(eng_a_df["Active Profit (₹)"].sum()) if not eng_a_df.empty else 0.0
+
+    mm_val = float(df.loc[df["Asset"] == "LIQUIDCASE.NS", "Live Value (₹)"].sum()) if not df.empty else 0.0
+
+    return {
+        "df": df,
+        "eng_b_df": eng_b_df,
+        "eng_a_df": eng_a_df,
+        "starting_cash": starting_cash,
+        "cash": cash,
+        "mm_val": mm_val,
+        "total_invested": total_invested,
+        "total_holdings_val": total_holdings_val,
+        "total_value": total_value,
+        "total_net_pnl": total_net_pnl,
+        "total_net_pct": total_net_pct,
+        "total_active_pnl": total_active_pnl,
+        "total_active_pct": total_active_pct,
+        "realized_micro_pnl": realized_micro_pnl,
+        "eng_b_val": eng_b_val,
+        "eng_b_pnl": eng_b_pnl,
+        "eng_a_val": eng_a_val,
+        "eng_a_pnl": eng_a_pnl,
+    }
+
+
+def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)")):
+    """Safely highlights positive profits in green and losses in red across pandas versions."""
+    def color_val(v):
         try:
-            raw = yf.download(mkt, period="5d", auto_adjust=True, progress=False, threads=False)
-            cl = extract_close_df(raw, mkt)
-            for t in mkt:
-                if t in cl.columns and not cl[t].dropna().empty:
-                    prices[t] = float(cl[t].dropna().iloc[-1])
+            num = float(v)
+            if num > 0:
+                return "color: #22c55e; font-weight: 600;"
+            if num < 0:
+                return "color: #ef4444; font-weight: 600;"
         except Exception:
             pass
-    for t in [x for x in tickers if x.startswith("MF:")]:
-        code = (mf_schemes or {}).get(t, {}).get("code")
-        if code:
-            try:
-                r = requests.get(f"https://api.mfapi.in/mf/{code}/latest", timeout=4)
-                if r.status_code == 200 and r.json().get("data"):
-                    prices[t] = float(r.json()["data"][0]["nav"])
-            except Exception:
-                pass
-    return prices
+        return ""
 
-
-@st.cache_data(ttl=300)
-def load_ohlcv(ticker, period):
     try:
-        raw = yf.download(ticker, period=period, auto_adjust=True, progress=False, threads=False)
-        return flatten_ohlcv(raw)
+        styler = df.style
+        subset = [c for c in pnl_cols if c in df.columns]
+        if subset:
+            styler = styler.map(color_val, subset=subset) if hasattr(styler, "map") else styler.applymap(color_val, subset=subset)
+        fmt = {}
+        for c in df.columns:
+            if "(₹)" in c:
+                fmt[c] = "₹{:,.2f}"
+            elif "(%)" in c:
+                fmt[c] = "{:+.2f}%"
+        if fmt:
+            styler = styler.format(fmt, na_rep="—")
+        return styler
     except Exception:
-        return pd.DataFrame()
-
-
-@st.cache_data(ttl=600)
-def fetch_daily_news(query, max_items=12):
-    analyzer = SentimentIntensityAnalyzer()
-    articles, seen = [], set()
-    rss = f"https://news.google.com/rss/search?q={urllib.parse.quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
-    try:
-        r = requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=4)
-        if r.status_code == 200:
-            root = ET.fromstring(r.content)
-            for item in root.findall(".//item")[:max_items]:
-                title = (item.findtext("title") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                pub = (item.findtext("pubDate") or "").strip()[:22]
-                src_el = item.find("source")
-                src = src_el.text.strip() if src_el is not None and src_el.text else "Google News"
-                if title and title not in seen:
-                    seen.add(title)
-                    score = analyzer.polarity_scores(title)["compound"]
-                    articles.append({
-                        "title": title,
-                        "link": link,
-                        "source": src,
-                        "published": pub,
-                        "score": score,
-                    })
-    except Exception:
-        pass
-    avg = float(np.mean([a["score"] for a in articles])) if articles else 0.0
-    return articles, avg
-
-
-@st.cache_data(ttl=1800)
-def search_indian_mutual_funds(query):
-    try:
-        r = requests.get("https://api.mfapi.in/mf/search", params={"q": query}, timeout=5)
-        if r.status_code == 200:
-            return r.json()[:30]
-    except Exception:
-        pass
-    return []
-
-
-@st.cache_data(ttl=3600)
-def load_mf_history(scheme_code):
-    try:
-        r = requests.get(f"https://api.mfapi.in/mf/{scheme_code}", timeout=6)
-        if r.status_code == 200:
-            payload = r.json()
-            df = pd.DataFrame(payload.get("data", []))
-            if not df.empty:
-                df["date"] = pd.to_datetime(df["date"], format="%d-%m-%Y", errors="coerce")
-                df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-                return payload.get("meta", {}), df.dropna().sort_values("date")
-    except Exception:
-        pass
-    return {}, pd.DataFrame()
+        return df
 
 
 # ==============================================================================
-# 3. FAST AI CHAT ENGINE (LITE-FIRST MODEL ROUTING + MULTI-STOCK LOOKUP)
-# ==============================================================================
-def get_active_gemini_key():
-    key = st.session_state.get("user_gemini_key", "").strip()
-    if key:
-        return key
-    try:
-        if "GEMINI_API_KEY" in st.secrets:
-            return str(st.secrets["GEMINI_API_KEY"]).strip()
-    except Exception:
-        pass
-    return os.getenv("GEMINI_API_KEY", "").strip()
-
-
-def detect_stocks_in_question(question, nse_df):
-    """Detects up to 2 stocks mentioned in a question (e.g. 'Infosys vs Jio') and fetches live snapshots."""
-    q_up = question.upper()
-    found_tickers = []
-
-    for m in re.findall(r"\b([A-Z0-9&-]{2,15}\.(?:NS|BO))\b", q_up):
-        if m not in found_tickers:
-            found_tickers.append(m)
-
-    aliases = {
-        "INFOSYS": "INFY.NS", "RELIANCE": "RELIANCE.NS", "JIO": "RELIANCE.NS",
-        "HDFC": "HDFCBANK.NS", "ICICI": "ICICIBANK.NS", "TATA MOTORS": "TATAMOTORS.NS",
-        "TATA STEEL": "TATASTEEL.NS", "AIRTEL": "BHARTIARTL.NS", "BAJAJ FINANCE": "BAJFINANCE.NS",
-        "STATE BANK": "SBIN.NS", "SBI": "SBIN.NS", "APPLE": "AAPL", "NVIDIA": "NVDA", "TESLA": "TSLA",
-    }
-    for name, sym in aliases.items():
-        if name in q_up and sym not in found_tickers:
-            found_tickers.append(sym)
-
-    tokens = re.findall(r"\b[A-Z0-9&-]{2,15}\b", q_up)
-    nse_syms = set(nse_df["SYMBOL"].str.upper().tolist()) if nse_df is not None and not nse_df.empty else set()
-    for tok in tokens:
-        if tok in CHAT_STOPWORDS:
-            continue
-        if tok in COMMON_US_TICKERS and tok not in found_tickers:
-            found_tickers.append(tok)
-        elif len(tok) >= 3 and tok in nse_syms and f"{tok}.NS" not in found_tickers:
-            found_tickers.append(f"{tok}.NS")
-        if len(found_tickers) >= 2:
-            break
-
-    snaps = []
-    for ticker in found_tickers[:2]:
-        df = load_ohlcv(ticker, "3mo")
-        if df.empty or len(df) < 10:
-            continue
-        c = df["Close"].astype(float)
-        last_p = float(c.iloc[-1])
-        prev_p = float(c.iloc[-2]) if len(c) >= 2 else last_p
-        chg_1d = ((last_p - prev_p) / prev_p) * 100 if prev_p else 0.0
-        p_1m = float(c.iloc[-22]) if len(c) >= 22 else float(c.iloc[0])
-        chg_1m = ((last_p - p_1m) / p_1m) * 100 if p_1m else 0.0
-        sma20 = float(c.rolling(20).mean().iloc[-1]) if len(c) >= 20 else last_p
-        sma50 = float(c.rolling(50).mean().iloc[-1]) if len(c) >= 50 else sma20
-        d = c.diff()
-        gain = d.clip(lower=0).rolling(14).mean()
-        loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
-        rsi = float((100 - (100 / (1 + (gain / loss)))).iloc[-1])
-        trend = "UPTREND" if sma20 > sma50 * 1.005 else ("DOWNTREND" if sma20 < sma50 * 0.995 else "SIDEWAYS")
-        snaps.append({
-            "ticker": ticker,
-            "currency": "₹" if ticker.endswith((".NS", ".BO")) else "$",
-            "price": round(last_p, 2),
-            "chg_1d": round(chg_1d, 2),
-            "chg_1m": round(chg_1m, 2),
-            "rsi_14": round(rsi, 1) if not np.isnan(rsi) else 50.0,
-            "sma20": round(sma20, 2),
-            "sma50": round(sma50, 2),
-            "trend": trend,
-        })
-    return snaps
-
-
-def deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps):
-    q = question.lower().strip()
-    trades = (portfolio or {}).get("trades", [])
-    picks = (plan or {}).get("picks", {})
-    rm = (portfolio or {}).get("risk_metrics", {})
-    holdings = (portfolio or {}).get("holdings", {})
-
-    if any(p in q for p in ["what is", "what are", "explain ", "define ", "formula", "meaning of", "how does"]):
-        for kw, definition in FINANCE_GLOSSARY.items():
-            if kw in q and not any(w in q for w in ["my portfolio", "my risk", "this trade"]):
-                return definition
-
-    if stock_snaps and not any(w in q for w in ["why did you", "exit plan", "how did you calculate"]):
-        blocks = []
-        for s in stock_snaps:
-            cur = s["currency"]
-            rsi_v = s["rsi_14"]
-            rsi_lbl = "Overbought" if rsi_v >= 70 else ("Oversold" if rsi_v <= 30 else "Neutral")
-            held_qty = holdings.get(s["ticker"], 0)
-            held_line = f"Holding **{held_qty} shares**" if held_qty > 0 else "Not currently held"
-            blocks.append(
-                f"### Live Quant Snapshot: **{s['ticker']}**\n"
-                f"- **Price:** **{cur}{s['price']:,.2f}** (1D: `{s['chg_1d']:+.2f}%` | 1M: `{s['chg_1m']:+.2f}%`)\n"
-                f"- **Trend:** **{s['trend']}** (SMA20: {cur}{s['sma20']:,.2f} | SMA50: {cur}{s['sma50']:,.2f})\n"
-                f"- **Momentum:** RSI(14) **{rsi_v}** ({rsi_lbl}) | **Desk:** {held_line}"
-            )
-        return "\n\n".join(blocks)
-
-    if any(w in q for w in ["nifty", "sensex", "market today", "vix", "bank nifty", "how is the market"]):
-        idx_map = {"NIFTY 50": "^NSEI", "SENSEX": "^BSESN", "BANK NIFTY": "^NSEBANK", "INDIA VIX": "^INDIAVIX", "GOLD ETF": "GOLDBEES.NS"}
-        prices = fetch_live_prices(list(idx_map.values()), {})
-        lines = [f"- **{name}:** {prices[sym]:,.2f}" for name, sym in idx_map.items() if sym in prices]
-        if lines:
-            return "### Live Indian Market Pulse\n" + "\n".join(lines)
-
-    if any(w in q for w in ["portfolio", "balance", "profit", "loss", "p&l", "pnl", "holdings", "summary", "status", "performance"]):
-        if not portfolio:
-            return "Your ₹1 Crore virtual desk hasn't executed its first run yet. Trigger **Run workflow** in GitHub Actions."
-        held = [k for k, v in holdings.items() if v > 0]
-        live_p = fetch_live_prices(held, portfolio.get("mf_schemes", {}))
-        cash = float(portfolio.get("cash", 0.0))
-        h_val = sum(holdings[k] * live_p.get(k, float(portfolio.get("avg_buy", {}).get(k, 0.0))) for k in held)
-        tot = cash + h_val
-        start = float(portfolio.get("starting_cash", 10_000_000.0))
-        pnl = tot - start
-        pnl_pct = (pnl / start) * 100 if start else 0.0
-        pos_lines = [
-            f"- **{k}** (`{portfolio.get('asset_class', {}).get(k, 'Equity')}`): {holdings[k]} units — **{fmt_inr(holdings[k] * live_p.get(k, portfolio.get('avg_buy', {}).get(k, 0.0)))}**"
-            for k in held[:10]
-        ]
-        return (
-            f"### ₹1 Crore Virtual Desk Overview\n"
-            f"- **Total Equity:** **{fmt_inr(tot)}** (P&L: `₹{pnl:+,.0f}` / `{pnl_pct:+.2f}%`)\n"
-            f"- **Cash Available:** {fmt_inr(cash)} | **Total Executions:** {len(trades)}\n"
-            f"- **Last Bot Run:** {portfolio.get('last_run', 'N/A')}\n\n"
-            + ("**Active Holdings:**\n" + "\n".join(pos_lines) if pos_lines else "Currently 100% in virtual cash.")
-        )
-
-    if any(w in q for w in ["var", "cvar", "risk", "sharpe", "sortino", "beta", "circuit", "drawdown", "safe"]):
-        if not rm:
-            return "Live risk metrics will populate after your bot's first ₹1 Crore run."
-        cb_txt = "ACTIVE (defensive mode)" if portfolio.get("circuit_breaker") else "ARMED & SAFE"
-        return (
-            f"### Institutional Risk Desk Report\n"
-            f"- **95% Daily VaR:** **{fmt_inr(rm.get('var_95_inr', 0))}** ({rm.get('var_95_pct', 0)}% daily)\n"
-            f"- **95% Tail CVaR:** **{fmt_inr(rm.get('cvar_95_inr', 0))}** ({rm.get('cvar_95_pct', 0)}% tail average)\n"
-            f"- **Sharpe / Sortino:** `{rm.get('sharpe', 0)}` / `{rm.get('sortino', 0)}` | **Vol:** `{rm.get('ann_vol_pct', 0)}%`\n"
-            f"- **Nifty Beta:** `{rm.get('beta_nifty', 0)}` | **6% Circuit Breaker:** `{cb_txt}`"
-        )
-
-    if any(w in q for w in ["mutual", "money market", "liquid", "bond", "gilt", "allocation", "diversif", "treasury"]):
-        cls_map = (portfolio or {}).get("asset_class", {})
-        by_cls = {}
-        for k, qty in holdings.items():
-            if qty > 0:
-                c = cls_map.get(k, "Equity")
-                by_cls[c] = by_cls.get(c, 0.0) + (qty * float(portfolio.get("avg_buy", {}).get(k, 0.0)))
-        lines = [f"- **{k}:** {fmt_inr(v)}" for k, v in by_cls.items()]
-        return (
-            "### Multi-Asset Treasury Allocation\n"
-            "- **Active Quant Equities (up to 45%):** Auto-picked NSE stocks with Quarter-Kelly sizing & VWAP timing.\n"
-            "- **Indian Mutual Funds (20%):** Live AMFI NAVs (HDFC Top 100, UTI Nifty 50 Index, Parag Parikh Flexi Cap).\n"
-            "- **Money Market Treasury (15% + Idle Sweep):** `LIQUIDCASE.NS` overnight TREPS/T-bill ETF.\n"
-            "- **Govt Bonds (10%) & Gold/Silver (10%):** `LTGILTBEES.NS`, `GOLDBEES.NS`, `SILVERBEES.NS`.\n\n"
-            + ("**Deployed Cost by Sleeve:**\n" + "\n".join(lines) if lines else "")
-        )
-
-    if any(w in q for w in ["plan", "today", "strategy", "pick", "pattern", "watchlist", "next trade"]):
-        if not picks:
-            return "Today's morning scan hasn't generated `daily_plan.json` yet. Trigger **Run workflow** in GitHub Actions."
-        top5 = sorted(picks.items(), key=lambda x: x[1].get("composite", 0), reverse=True)[:5]
-        lines = [
-            f"- **{t}** (`{v.get('bias')}`): Score **{v.get('composite')}/100** | ML {v.get('ai_prob')}% | Kelly {v.get('kelly_weight')}% | Patterns: *{', '.join(v.get('patterns', []))}*"
-            for t, v in top5
-        ]
-        return f"### Today's Top Quant Picks ({plan.get('date', 'Latest')})\n" + "\n".join(lines)
-
-    asks_trade = any(w in q for w in ["trade", "why did you", "executed", "buy", "sell", "exit", "stop", "target", "qty", "quantity", "shares", "size"])
-    if selected_trade is not None or (asks_trade and trades):
-        target_tr = selected_trade or trades[-1]
-        asset = target_tr.get("Asset", "Asset")
-        act = target_tr.get("Action", "TRADE")
-        qty = target_tr.get("Qty", 0)
-        price = float(target_tr.get("Price (₹)", 0.0))
-        reason = target_tr.get("Reason", "Institutional quant rule")
-        p_info = picks.get(asset, {})
-        stop_p = (portfolio or {}).get("stop_price", {}).get(asset)
-        targ_p = (portfolio or {}).get("target_price", {}).get(asset)
-
-        parts = [
-            f"### Trade Audit: `{act}` {qty} × **{asset}** @ ₹{price:,.2f} *({fmt_inr(qty * price)})*",
-            f"- **Trigger:** `{reason}`",
-        ]
-        if p_info:
-            parts.append(
-                f"- **Signals & Patterns:** Score **{p_info.get('composite')}/100** "
-                f"(ML {p_info.get('ai_prob')}%, News {p_info.get('news', 0):+.2f}) | "
-                f"Patterns: **{', '.join(p_info.get('patterns', []))}**"
-            )
-        if stop_p or targ_p:
-            parts.append(f"- **Exit Plan:** Trailing Stop **₹{stop_p:,.2f}** | Target **₹{targ_p:,.2f}**")
-        return "\n".join(parts)
-
-    return (
-        "Running in **Built-In Quant Mode**. I can immediately answer:\n"
-        "- **Any live stock:** *\"How is RELIANCE doing?\"* or *\"Infosys vs Jio\"*\n"
-        "- **Your ₹1 Crore desk:** *\"Portfolio summary\"*, *\"Check VaR and risk\"*, *\"Mutual funds allocation\"*\n"
-        "- **Market & concepts:** *\"How is Nifty today?\"*, *\"Today's top AI picks\"*, *\"Explain Quarter-Kelly\"*"
-    )
-
-
-def discover_fast_models(api_key, use_vertex):
-    """Discovers active Gemini text models, prioritizing fastest Flash-Lite models first to avoid 503/timeouts."""
-    def _scan():
-        client = genai.Client(vertexai=use_vertex, api_key=api_key)
-        found = []
-        for idx, m in enumerate(client.models.list()):
-            if idx >= 80:
-                break
-            name = getattr(m, "name", "").replace("models/", "")
-            actions = getattr(m, "supported_actions", []) or []
-            if not name or "gemini" not in name.lower():
-                continue
-            if actions and "generateContent" not in actions:
-                continue
-            skip = (
-                "image", "tts", "live", "embedding", "transcribe", "omni", "audio",
-                "vision", "2.0", "1.5", "1.0", "robotics", "computer", "imagen", "veo",
-            )
-            if any(s in name.lower() for s in skip):
-                continue
-            found.append(name)
-
-        lite = sorted([x for x in found if "lite" in x.lower()], reverse=True)
-        flash = sorted([x for x in found if "flash" in x.lower() and "lite" not in x.lower()], reverse=True)
-        other = sorted([x for x in found if "flash" not in x.lower() and "lite" not in x.lower()], reverse=True)
-        ordered = lite + flash + other
-        return list(dict.fromkeys(ordered))[:6]
-
-    try:
-        discovered = run_with_timeout(_scan, timeout_sec=6)
-        if discovered:
-            return discovered
-    except Exception:
-        pass
-    return ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
-
-
-def call_gemini_once(api_key, use_vertex, model_id, prompt, timeout_sec=20):
-    def _go():
-        client = genai.Client(vertexai=use_vertex, api_key=api_key)
-        resp = client.models.generate_content(model=model_id, contents=prompt)
-        return resp.text if resp and resp.text else None
-
-    return run_with_timeout(_go, timeout_sec=timeout_sec)
-
-
-def ask_quant_ai(question, selected_trade, portfolio, plan, chat_history, nse_df):
-    try:
-        stock_snaps = run_with_timeout(lambda: detect_stocks_in_question(question, nse_df), timeout_sec=5)
-    except Exception:
-        stock_snaps = []
-
-    api_key = get_active_gemini_key()
-    if not HAS_GENAI:
-        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps)
-        return fb, "Built-In Quant Engine (Add 'google-genai' to requirements.txt)"
-
-    if api_key:
-        context_blob = {
-            "ist_time": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
-            "cash_inr": round(float((portfolio or {}).get("cash", 0.0)), 2),
-            "holdings": {k: v for k, v in (portfolio or {}).get("holdings", {}).items() if v > 0},
-            "asset_class": (portfolio or {}).get("asset_class", {}),
-            "risk_metrics": (portfolio or {}).get("risk_metrics", {}),
-            "circuit_breaker": (portfolio or {}).get("circuit_breaker", False),
-            "recent_trades": (portfolio or {}).get("trades", [])[-6:],
-            "todays_picks_count": len((plan or {}).get("picks", {})),
-        }
-        if selected_trade is not None:
-            context_blob["focused_trade"] = selected_trade
-        if stock_snaps:
-            context_blob["live_stocks"] = stock_snaps
-
-        recent_msgs = "\n".join(f"{m['role'].upper()}: {m['content'][:300]}" for m in chat_history[-4:])
-        prompt = (
-            "You are the Chief Investment Officer & Quant AI inside a ₹1 Crore educational multi-asset virtual trading desk.\n"
-            "Rules: Answer the user's exact question directly, concisely (under 220 words unless asked for detail), and use live numbers from DATA when relevant. "
-            "If comparing companies (like Infosys vs Jio Platforms / Reliance), compare business model, growth, valuation/risk, and live price data cleanly. Never promise guaranteed profits.\n\n"
-            f"DATA: {json.dumps(context_blob, default=str)}\n"
-            f"CHAT: {recent_msgs}\n"
-            f"QUESTION: {question}"
-        )
-
-        key_sig = api_key[-8:]
-        route_cache = st.session_state.gemini_route_cache
-
-        if key_sig in route_cache:
-            cached_v, cached_m = route_cache[key_sig]
-            try:
-                text = call_gemini_once(api_key, cached_v, cached_m, prompt, timeout_sec=20)
-                if text:
-                    return text, f"Gemini AI ({cached_m})"
-            except Exception:
-                route_cache.pop(key_sig, None)
-
-        errors = []
-        for use_vertex in [False, True]:
-            models = discover_fast_models(api_key, use_vertex)
-            tried_any = False
-            for model_id in models[:5]:
-                tried_any = True
-                t_out = 12 if "lite" in model_id.lower() else 20
-                try:
-                    text = call_gemini_once(api_key, use_vertex, model_id, prompt, timeout_sec=t_out)
-                    if text:
-                        route_cache[key_sig] = (use_vertex, model_id)
-                        return text, f"Gemini AI ({model_id})"
-                except concurrent.futures.TimeoutError:
-                    errors.append(f"{model_id}: timeout")
-                except Exception as e:
-                    short_e = str(e).split("\n")[0][:75]
-                    errors.append(f"{model_id}: {short_e}")
-            if tried_any and not use_vertex and any("503" in e or "timeout" in e for e in errors):
-                break
-
-        err_summary = " | ".join(errors[:3]) or "API busy"
-        fb = deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps)
-        return fb, f"Built-In Fallback ({err_summary})"
-
-    return deterministic_quant_reply(question, selected_trade, portfolio, plan, stock_snaps), "Built-In Quant Engine (No API Key)"
-
-
-# ==============================================================================
-# 4. PAGES (ONE CLEAN PAGE PER FEATURE)
+# 3. PAGE 1: LIVE ₹1Cr DESK (WITH ACTIVE PROFITS COMMAND CENTER)
 # ==============================================================================
 def page_live_desk():
-    h1, h2 = st.columns([3, 1])
-    with h1:
-        st.title("🔴 Live ₹1 Cr AI Trading Desk")
-        st.caption("Multi-asset autonomous paper-trading desk synced live with GitHub Actions.")
-    with h2:
+    top_l, top_r = st.columns([4, 1])
+    with top_l:
+        st.title("🔴 Live ₹1Cr Dual-Engine Desk")
+    with top_r:
         st.write("")
-        live_on = st.toggle("Auto-Refresh (30s)", value=True)
+        if st.button("🔄 Refresh Live Prices", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
 
-    @st.fragment(run_every=30 if live_on else None)
-    def live_body():
-        portfolio, p_src = fetch_repo_json("portfolio.json")
-        now_s = datetime.now(IST).strftime("%I:%M:%S %p IST")
-        if not portfolio:
-            st.info("Trigger **Run workflow** in GitHub Actions to initialize your ₹1 Crore multi-asset virtual desk.")
-            return
+    state = load_json_fresh(PORTFOLIO_FILE)
+    if not state:
+        st.info("No `portfolio.json` found yet. Trigger **Run workflow** in GitHub Actions to launch your ₹1 Crore Desk.")
+        return
 
-        cb = portfolio.get("circuit_breaker", False)
-        pill = '<span class="warn-pill">⚠️ CIRCUIT BREAKER ACTIVE</span>' if cb else f'<span class="live-pill">● LIVE ({p_src})</span>'
-        last_run = portfolio.get("last_run", "N/A")
-        st.markdown(
-            f'{pill} &nbsp; <span style="color:#94a3b8;font-size:13px;">Checked: {now_s} | Last Bot Run: {last_run}</span>',
-            unsafe_allow_html=True,
-        )
-        st.write("")
+    snap = compute_live_portfolio_snapshot(state)
+    now_str = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
+    last_run = state.get("last_run", "Pending")
+    cb_status = "🛑 CIRCUIT BREAKER ACTIVE" if state.get("circuit_breaker") else "🟢 ACTIVE & RUNNING"
+    st.caption(f"Live Mark-to-Market: **{now_str}**  |  Last Bot Run: **{last_run}**  |  Status: **{cb_status}**")
 
-        holdings = portfolio.get("holdings", {})
-        held = [k for k, q in holdings.items() if q > 0]
-        live_p = fetch_live_prices(held, portfolio.get("mf_schemes", {}))
+    # --- LIVE ACTIVE PROFITS & TOTAL PORTFOLIO SCORECARD ---
+    st.subheader("💰 Active Profits & Total Portfolio Overview")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric(
+        "Total Portfolio Value",
+        f"₹{snap['total_value']:,.0f}",
+        f"{snap['total_net_pct']:+.2f}% vs ₹1Cr",
+    )
+    c2.metric(
+        "Total Net Profit / Loss",
+        f"₹{snap['total_net_pnl']:+,.0f}",
+        f"Open + Booked Combined",
+    )
+    c3.metric(
+        "Active Open Profit (Live)",
+        f"₹{snap['total_active_pnl']:+,.0f}",
+        f"{snap['total_active_pct']:+.2f}% on invested",
+    )
+    c4.metric(
+        "Booked Micro-Profit",
+        f"₹{snap['realized_micro_pnl']:+,.0f}",
+        "Realized into cash",
+    )
+    c5.metric(
+        "Cash + Liquid Reserve",
+        f"₹{(snap['cash'] + snap['mm_val']):,.0f}",
+        f"Cash: ₹{snap['cash']:,.0f}",
+    )
 
-        cls_totals = {"Cash": float(portfolio.get("cash", 0.0))}
-        h_val = 0.0
-        for k in held:
-            p = live_p.get(k, float(portfolio.get("avg_buy", {}).get(k, 0.0)))
-            mv = holdings[k] * p
-            h_val += mv
-            cls_name = portfolio.get("asset_class", {}).get(k, "Equity")
-            cls_totals[cls_name] = cls_totals.get(cls_name, 0.0) + mv
+    # --- DUAL-ENGINE PROFIT SPLIT BANNER ---
+    st.divider()
+    e1, e2 = st.columns(2)
+    with e1:
+        eng_b_total_profit = snap["eng_b_pnl"] + snap["realized_micro_pnl"]
+        eng_b_share = (snap["eng_b_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
+        st.markdown("### ⚡ Engine B — Active Micro-Trades (60% Sleeve)")
+        b1, b2, b3 = st.columns(3)
+        b1.metric("Active Micro Capital", f"₹{snap['eng_b_val']:,.0f}", f"{eng_b_share:.1f}% deployed")
+        b2.metric("Live Open Profit", f"₹{snap['eng_b_pnl']:+,.0f}", f"{len(snap['eng_b_df'])} open trades")
+        b3.metric("Total Micro P&L", f"₹{eng_b_total_profit:+,.0f}", "Open + Booked")
 
-        start_c = float(portfolio.get("starting_cash", 10_000_000.0))
-        total_eq = cls_totals["Cash"] + h_val
-        pnl = total_eq - start_c
-        pnl_pct = (pnl / start_c) * 100 if start_c else 0.0
-        rm = portfolio.get("risk_metrics", {})
-        trades = portfolio.get("trades", [])
+    with e2:
+        eng_a_share = (snap["eng_a_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
+        st.markdown("### 🛡️ Engine A — Defensive Core (40% Sleeve)")
+        a1, a2, a3 = st.columns(3)
+        a1.metric("Defensive Core Value", f"₹{snap['eng_a_val']:,.0f}", f"{eng_a_share:.1f}% of desk")
+        a2.metric("Core Active Profit", f"₹{snap['eng_a_pnl']:+,.0f}", f"{len(snap['eng_a_df'])} core assets")
+        a3.metric("Liquid Floor (MM)", f"₹{snap['mm_val']:,.0f}", "LIQUIDCASE.NS")
 
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Virtual Desk Equity", fmt_inr(total_eq), f"₹{pnl:+,.0f} ({pnl_pct:+.2f}%)")
-        c2.metric("95% Daily VaR", fmt_inr(rm.get("var_95_inr", 0)), f"Sharpe: {rm.get('sharpe', 0)}")
-        c3.metric("Active Positions", f"{len(held)} Assets", f"Cash: {fmt_inr(cls_totals['Cash'])}")
-        c4.metric("Total Executions", len(trades), f"Beta: {rm.get('beta_nifty', 0)}")
+    # --- LIVE ACTIVE PROFITS TABLES (TABBED BY ALL / ENGINE B / ENGINE A) ---
+    st.subheader("📊 Live Active Profits by Position")
+    tab_all, tab_b, tab_a = st.tabs([
+        f"All Active Holdings ({len(snap['df'])})",
+        f"⚡ Active Micro-Trades ({len(snap['eng_b_df'])})",
+        f"🛡️ Long-Term Core ({len(snap['eng_a_df'])})",
+    ])
 
-        g1, g2 = st.columns([1.2, 1.8])
-        with g1:
-            fig_pie = go.Figure(go.Pie(
-                labels=list(cls_totals.keys()),
-                values=list(cls_totals.values()),
-                hole=0.55,
-                marker=dict(colors=["#64748b", "#10b981", "#38bdf8", "#a78bfa", "#fbbf24", "#f472b6"]),
-            ))
-            fig_pie.update_layout(
-                height=270,
-                title="Multi-Asset Capital Split",
-                paper_bgcolor="#0b1120",
-                font=dict(color="#e2e8f0"),
-                margin=dict(l=10, r=10, t=35, b=10),
-            )
-            st.plotly_chart(fig_pie, width="stretch")
-        with g2:
-            eq_h = portfolio.get("equity_history", [])
-            if len(eq_h) >= 2:
-                edf = pd.DataFrame(eq_h)
-                efig = go.Figure(go.Scatter(
-                    x=edf["date"],
-                    y=edf["total_value"],
-                    mode="lines+markers",
-                    line=dict(color="#10b981", width=2.5),
-                    fill="tozeroy",
-                    fillcolor="rgba(16,185,129,0.12)",
-                ))
-                efig.update_layout(
-                    height=270,
-                    title="₹1 Crore Virtual Equity Curve",
-                    paper_bgcolor="#0b1120",
-                    plot_bgcolor="#0f172a",
-                    font=dict(color="#e2e8f0"),
-                    margin=dict(l=10, r=10, t=35, b=10),
-                )
-                st.plotly_chart(efig, width="stretch")
-            else:
-                st.info("Equity curve will plot automatically after 2 trading days of runs.")
-
-        st.subheader("Active Multi-Asset Holdings")
-        if not held:
-            st.info("No holdings yet—trigger a workflow run in GitHub Actions.")
+    with tab_all:
+        if snap["df"].empty:
+            st.info("No active holdings yet. Trigger your bot workflow in GitHub Actions.")
         else:
-            for k in held:
-                qty = holdings[k]
-                avg_p = float(portfolio.get("avg_buy", {}).get(k, 0.0))
-                cur_p = live_p.get(k, avg_p)
-                mv = qty * cur_p
-                pos_pnl = (cur_p - avg_p) * qty
-                ret = ((cur_p - avg_p) / avg_p) * 100 if avg_p > 0 else 0.0
-                cls_name = portfolio.get("asset_class", {}).get(k, "Equity")
-                stop_p = portfolio.get("stop_price", {}).get(k)
-                targ_p = portfolio.get("target_price", {}).get(k)
-                col_hex = "#34d399" if pos_pnl >= 0 else "#fb7185"
+            show_all = snap["df"][[
+                "Asset", "Sleeve", "Class", "Qty", "Avg Buy (₹)", "Live Price (₹)",
+                "Live Value (₹)", "Active Profit (₹)", "Return (%)",
+            ]].sort_values("Active Profit (₹)", ascending=False)
+            st.dataframe(style_pnl_dataframe(show_all), use_container_width=True, hide_index=True)
 
-                with st.container(border=True):
-                    a1, a2, a3, a4 = st.columns([2.2, 2, 2.2, 1.3])
-                    a1.markdown(f"**{k}** `{cls_name}`  \n{qty} units @ Avg ₹{avg_p:,.2f}")
-                    a2.markdown(
-                        f"Value: **{fmt_inr(mv)}**  \n"
-                        f"<span style='color:{col_hex};font-weight:700;'>₹{pos_pnl:+,.0f} ({ret:+.2f}%)</span>",
-                        unsafe_allow_html=True,
-                    )
-                    if stop_p and targ_p:
-                        a3.markdown(f"Stop: **₹{stop_p:,.2f}** | Target: **₹{targ_p:,.2f}**")
-                    else:
-                        a3.markdown(f"Live Price/NAV: **₹{cur_p:,.2f}**")
-                    if a4.button("Ask AI →", key=f"pos_{k}", width="stretch"):
-                        idx = next((i for i in range(len(trades) - 1, -1, -1) if trades[i].get("Asset") == k), None)
-                        st.session_state.selected_trade_idx = idx
-                        st.switch_page(NAV_CHAT)
+    with tab_b:
+        if snap["eng_b_df"].empty:
+            st.info("No open Engine B micro-trades right now (idle Engine B capital is earning overnight yield in LIQUIDCASE.NS).")
+        else:
+            show_b = snap["eng_b_df"][[
+                "Asset", "Strategy", "Qty", "Avg Buy (₹)", "Live Price (₹)",
+                "Active Profit (₹)", "Return (%)", "50% Booked", "Stop (₹)", "Target (₹)",
+            ]].sort_values("Active Profit (₹)", ascending=False)
+            st.dataframe(style_pnl_dataframe(show_b), use_container_width=True, hide_index=True)
 
-        st.subheader("Live Execution Feed")
-        for rev_i, tr in enumerate(reversed(trades[-15:])):
-            orig_i = len(trades) - 1 - rev_i
-            act = tr.get("Action", "TRADE")
-            if "SELL" in act.upper():
-                bcls = "badge-sell"
-            elif any(x in act.upper() for x in ["MF", "CORE", "MM"]):
-                bcls = "badge-core"
-            else:
-                bcls = "badge-buy"
-            tr_asset = tr.get("Asset", "")
-            tr_time = tr.get("Time", "")
-            tr_price = float(tr.get("Price (₹)", 0))
-            tr_reason = tr.get("Reason", "")
+    with tab_a:
+        if snap["eng_a_df"].empty:
+            st.info("Engine A core allocations will appear after the next bot run.")
+        else:
+            show_a = snap["eng_a_df"][[
+                "Display", "Class", "Qty", "Avg Buy (₹)", "Live Price (₹)",
+                "Live Value (₹)", "Active Profit (₹)", "Return (%)",
+            ]].rename(columns={"Display": "Asset"}).sort_values("Active Profit (₹)", ascending=False)
+            st.dataframe(style_pnl_dataframe(show_a), use_container_width=True, hide_index=True)
 
-            with st.container(border=True):
-                t1, t2, t3 = st.columns([2.2, 4.5, 1.3])
-                t1.markdown(
-                    f'<span class="{bcls}">{act}</span> &nbsp; **{tr_asset}**  \n'
-                    f'<span style="color:#94a3b8;font-size:12px;">{tr_time}</span>',
-                    unsafe_allow_html=True,
-                )
-                t2.markdown(
-                    f"**{tr.get('Qty')}** @ **₹{tr_price:,.2f}**  \n"
-                    f"<span style='color:#94a3b8;font-size:13px;'>{tr_reason}</span>",
-                    unsafe_allow_html=True,
-                )
-                if t3.button("Ask Why →", key=f"tr_{orig_i}", width="stretch"):
-                    st.session_state.selected_trade_idx = orig_i
-                    st.switch_page(NAV_CHAT)
+    # --- VISUAL CHARTS: PROFIT CONTRIBUTION + ALLOCATION + EQUITY CURVE ---
+    st.divider()
+    ch1, ch2 = st.columns(2)
+    with ch1:
+        st.subheader("📈 Active Profit Contribution per Asset (₹)")
+        if not snap["df"].empty:
+            p_df = snap["df"].sort_values("Active Profit (₹)", ascending=True).copy()
+            p_df["Color"] = np.where(p_df["Active Profit (₹)"] >= 0, "#22c55e", "#ef4444")
+            fig_bar = go.Figure(go.Bar(
+                x=p_df["Active Profit (₹)"],
+                y=p_df["Asset"],
+                orientation="h",
+                marker_color=p_df["Color"],
+                text=[f"₹{v:+,.0f} ({r:+.2f}%)" for v, r in zip(p_df["Active Profit (₹)"], p_df["Return (%)"])],
+                textposition="auto",
+            ))
+            fig_bar.update_layout(
+                template="plotly_dark",
+                height=360,
+                margin=dict(l=10, r=20, t=10, b=10),
+                xaxis_title="Active Profit / Loss (₹)",
+                yaxis_title="",
+            )
+            st.plotly_chart(fig_bar, use_container_width=True)
+        else:
+            st.caption("Profit bars appear once positions are open.")
 
-    live_body()
+    with ch2:
+        st.subheader("🥧 Portfolio Allocation Mix")
+        alloc_rows = []
+        if not snap["df"].empty:
+            for cls_name, grp in snap["df"].groupby("Class"):
+                alloc_rows.append({"Bucket": cls_name, "Value": float(grp["Live Value (₹)"].sum())})
+        if snap["cash"] > 0:
+            alloc_rows.append({"Bucket": "Cash", "Value": snap["cash"]})
+        if alloc_rows:
+            fig_pie = px.pie(
+                pd.DataFrame(alloc_rows),
+                names="Bucket",
+                values="Value",
+                hole=0.45,
+                template="plotly_dark",
+            )
+            fig_pie.update_layout(height=360, margin=dict(l=10, r=10, t=10, b=10))
+            st.plotly_chart(fig_pie, use_container_width=True)
+
+    # --- EQUITY CURVE ---
+    hist = state.get("equity_history", [])
+    if hist:
+        st.subheader("📉 Total Portfolio Equity & Cumulative Profit Curve")
+        hdf = pd.DataFrame(hist)
+        fig_eq = go.Figure()
+        fig_eq.add_trace(go.Scatter(
+            x=hdf["date"], y=hdf["total_value"], mode="lines+markers",
+            name="Total Equity (₹)", line=dict(color="#38bdf8", width=3),
+        ))
+        fig_eq.add_hline(y=snap["starting_cash"], line_dash="dash", line_color="#94a3b8", annotation_text="₹1Cr Base")
+        fig_eq.update_layout(template="plotly_dark", height=280, margin=dict(l=10, r=10, t=10, b=10))
+        st.plotly_chart(fig_eq, use_container_width=True)
+
+    # --- EXECUTION & PROFIT LOG ---
+    trades = state.get("trades", [])
+    st.subheader(f"🧾 Recent Trade & Profit Realization Log ({len(trades)} total)")
+    if trades:
+        tdf = pd.DataFrame(reversed(trades[-50:]))
+        st.dataframe(tdf, use_container_width=True, hide_index=True)
+    else:
+        st.info("No trades logged yet.")
+
+
+# ==============================================================================
+# 4. PAGE 2: AI QUANT CHAT (GEMINI + LIVE NSE DATA + LIVE PORTFOLIO PROFITS)
+# ==============================================================================
+def extract_tickers_from_prompt(prompt):
+    found = []
+    lower = prompt.lower()
+    for kw, ticker in POPULAR_NAME_MAP.items():
+        if re.search(rf"\b{re.escape(kw)}\b", lower):
+            found.append(ticker)
+    for m in re.findall(r"\b[A-Z]{2,12}\.NS\b", prompt):
+        found.append(m)
+    return list(dict.fromkeys(found))[:4]
+
+
+def fetch_quick_live_context(tickers):
+    lines = []
+    for t in tickers:
+        try:
+            df = yf.download(t, period="3mo", auto_adjust=True, progress=False, threads=False)
+            if df is None or df.empty:
+                continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            c = df["Close"].dropna().astype(float)
+            if len(c) < 15:
+                continue
+            last_p = float(c.iloc[-1])
+            chg_1d = float((c.iloc[-1] / c.iloc[-2] - 1.0) * 100.0)
+            d = c.diff()
+            gain = d.clip(lower=0).rolling(14).mean()
+            loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
+            rsi = float((100.0 - (100.0 / (1.0 + (gain / loss)))).iloc[-1])
+            lines.append(f"- {t}: ₹{last_p:,.2f} (1D: {chg_1d:+.2f}%, RSI-14: {rsi:.1f})")
+        except Exception:
+            continue
+    return "\n".join(lines)
+
+
+def call_gemini_chat(prompt, system_context):
+    api_key = st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", "")).strip()
+    if not api_key or not HAS_GENAI:
+        return "Gemini API key or `google-genai` package is missing in Streamlit Secrets.", "Unavailable"
+
+    client = genai.Client(api_key=api_key)
+    preferred = [
+        st.session_state.get("gemini_cached_model"),
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ]
+    candidates = [m for m in dict.fromkeys(preferred) if m]
+
+    full_prompt = f"{system_context}\n\nUser Question:\n{prompt}"
+    last_err = None
+    for model_name in candidates:
+        try:
+            resp = client.models.generate_content(model=model_name, contents=full_prompt)
+            if resp and resp.text:
+                st.session_state["gemini_cached_model"] = model_name
+                return resp.text, model_name
+        except Exception as e:
+            last_err = str(e)
+            continue
+    return f"Could not reach Gemini right now (`{last_err}`). Check your `GEMINI_API_KEY` quota or retry.", "Error"
 
 
 def page_ai_chat():
-    st.title("💬 Institutional AI Quant Chat")
-    has_key = bool(get_active_gemini_key())
-    if has_key and HAS_GENAI:
-        st.caption("🟢 Connected to **Gemini AI** — ask anything (any stock, company comparisons, market trends, strategy, math, mutual funds, or your ₹1Cr trades).")
-    else:
-        st.caption("⚡ Running **Built-In Quant Engine**. Add a free Gemini API key below or in Streamlit Secrets for full open-ended AI chat.")
-        with st.expander("🔑 Unlock Full Conversational Gemini AI (Free Key from aistudio.google.com)"):
-            k_in = st.text_input("Paste Gemini API Key", type="password", value=st.session_state.user_gemini_key)
-            if st.button("Activate Gemini AI"):
-                st.session_state.user_gemini_key = k_in.strip()
-                st.session_state.gemini_route_cache = {}
-                st.rerun()
+    st.title("💬 AI Quant Chat")
+    state = load_json_fresh(PORTFOLIO_FILE)
+    snap = compute_live_portfolio_snapshot(state) if state else None
 
-    portfolio, _ = fetch_repo_json("portfolio.json")
-    plan, _ = fetch_repo_json("daily_plan.json")
-    nse_df, _ = load_nse_stock_list()
-    trades = (portfolio or {}).get("trades", [])
+    if "chat_messages" not in st.session_state:
+        st.session_state["chat_messages"] = []
 
-    selected_trade = None
-    if trades:
-        general_opt = "🌐 General / All Questions (No Trade Locked)"
-        trade_opts = [
-            f"#{i+1} — {t.get('Action')} {t.get('Qty')} {t.get('Asset')} @ ₹{t.get('Price (₹)', 0)} ({t.get('Time', '')})"
-            for i, t in enumerate(trades)
-        ]
-        all_opts = [general_opt] + trade_opts
-        cur_idx = st.session_state.selected_trade_idx
-        def_i = (cur_idx + 1) if (cur_idx is not None and 0 <= cur_idx < len(trades)) else 0
+    for msg in st.session_state["chat_messages"]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg.get("model"):
+                st.caption(f"— Gemini AI ({msg['model']})")
 
-        f_col1, f_col2 = st.columns([4, 1])
-        pick_lbl = f_col1.selectbox("Optional Trade Context:", all_opts, index=def_i)
-        chosen_pos = all_opts.index(pick_lbl)
-        if chosen_pos == 0:
-            st.session_state.selected_trade_idx = None
-            selected_trade = None
-        else:
-            st.session_state.selected_trade_idx = chosen_pos - 1
-            selected_trade = trades[chosen_pos - 1]
-        with f_col2:
-            st.write("")
-            st.write("")
-            if st.button("Reset to All", width="stretch"):
-                st.session_state.selected_trade_idx = None
-                st.rerun()
+    if st.session_state["chat_messages"]:
+        if st.button("Clear Conversation"):
+            st.session_state["chat_messages"] = []
+            st.rerun()
 
-    q1, q2, q3, q4 = st.columns(4)
-    qp = None
-    if q1.button("📊 Portfolio Summary", width="stretch"):
-        qp = "Give me a complete summary of my ₹1 Crore portfolio, P&L, and holdings."
-    if q2.button("🇮🇳 Market & Nifty Pulse", width="stretch"):
-        qp = "How is Nifty 50, Sensex, Bank Nifty, and India VIX looking today?"
-    if q3.button("🛡️ VaR & Risk Report", width="stretch"):
-        qp = "Give me a full institutional risk report: VaR, CVaR, Sharpe, Beta, and circuit breaker."
-    if q4.button("🧠 Today's Top AI Picks", width="stretch"):
-        qp = "What are today's top AI stock picks and detected chart patterns?"
+    prompt = st.chat_input("Ask ANYTHING — e.g. 'My active profits summary', 'Infosys vs Reliance', 'Explain Sharpe ratio'")
+    if prompt:
+        st.session_state["chat_messages"].append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
 
-    for m in st.session_state.chat_history:
-        with st.chat_message(m["role"]):
-            st.markdown(m["content"])
+        tickers = extract_tickers_from_prompt(prompt)
+        live_mkt = fetch_quick_live_context(tickers) if tickers else ""
+        port_ctx = ""
+        if snap:
+            top_pos = ""
+            if not snap["df"].empty:
+                top_pos = "\n".join(
+                    f"- {r['Asset']} ({r['Sleeve']}): Qty {r['Qty']} @ Avg ₹{r['Avg Buy (₹)']} | Live ₹{r['Live Price (₹)']} | Active P&L ₹{r['Active Profit (₹)']:+,.0f} ({r['Return (%)']:+.2f}%)"
+                    for _, r in snap["df"].sort_values("Active Profit (₹)", ascending=False).head(12).iterrows()
+                )
+            port_ctx = (
+                f"Live Paper Portfolio Snapshot ({datetime.now(IST).strftime('%y-%m-%d, %H:%M IST')}):\n"
+                f"- Total Equity: ₹{snap['total_value']:,.2f} | Total Net P&L: ₹{snap['total_net_pnl']:+,.2f} ({snap['total_net_pct']:+.2f}%)\n"
+                f"- Live Active Open Profit: ₹{snap['total_active_pnl']:+,.2f} | Realized Micro-Profit: ₹{snap['realized_micro_pnl']:+,.2f}\n"
+                f"- Engine A Core Value: ₹{snap['eng_a_val']:,.0f} (Active P&L ₹{snap['eng_a_pnl']:+,.0f})\n"
+                f"- Engine B Micro Value: ₹{snap['eng_b_val']:,.0f} (Active P&L ₹{snap['eng_b_pnl']:+,.0f})\n"
+                f"Top Active Holdings:\n{top_pos}"
+            )
 
-    user_msg = st.chat_input("Ask ANYTHING — e.g. 'Infosys vs Jio platform', 'Explain Sharpe ratio', 'Portfolio summary'")
-    final_q = qp or user_msg
-    if final_q:
-        st.session_state.chat_history.append({"role": "user", "content": final_q})
-        with st.spinner("Connecting to fast Gemini AI..."):
-            ans, engine_lbl = ask_quant_ai(final_q, selected_trade, portfolio, plan, st.session_state.chat_history, nse_df)
-        st.session_state.chat_history.append({"role": "assistant", "content": f"{ans}\n\n*— {engine_lbl}*"})
-        st.rerun()
+        sys_ctx = (
+            "You are an institutional Indian quantitative analyst assistant for a ₹1 Crore virtual paper-trading desk. "
+            "Be crisp, analytical, and accurate. Include live market numbers when provided and end with a brief educational disclaimer.\n\n"
+            f"{port_ctx}\n\n"
+            f"Live Market Data (as of {datetime.now(IST).strftime('%y-%m-%d, %H:%M IST')}):\n"
+            f"{live_mkt or 'No specific NSE ticker requested.'}"
+        )
 
-    if st.session_state.chat_history and st.button("Clear Conversation"):
-        st.session_state.chat_history = []
-        st.rerun()
+        with st.chat_message("assistant"):
+            with st.spinner("Analyzing live market & desk data..."):
+                answer, model_used = call_gemini_chat(prompt, sys_ctx)
+            st.markdown(answer)
+            st.caption(f"— Gemini AI ({model_used})")
+
+        st.session_state["chat_messages"].append({"role": "assistant", "content": answer, "model": model_used})
 
 
+# ==============================================================================
+# 5. PAGE 3: RISK & MATH LAB
+# ==============================================================================
 def page_risk_lab():
     st.title("🛡️ Institutional Risk & Math Lab")
-    st.caption("Bank-grade tail risk, volatility, and diversification analytics across your ₹1 Crore virtual portfolio.")
-    portfolio, _ = fetch_repo_json("portfolio.json")
-    if not portfolio:
-        st.info("Run your GitHub Actions bot first to generate live risk analytics.")
-        return
+    state = load_json_fresh(PORTFOLIO_FILE)
+    rm = state.get("risk_metrics", {}) if state else {}
 
-    rm = portfolio.get("risk_metrics", {})
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("95% Daily VaR", fmt_inr(rm.get("var_95_inr", 0)), f"{rm.get('var_95_pct', 0)}% daily")
-    c2.metric("95% Tail CVaR", fmt_inr(rm.get("cvar_95_inr", 0)), f"{rm.get('cvar_95_pct', 0)}% tail avg")
-    c3.metric("Sharpe / Sortino", f"{rm.get('sharpe', 0)} / {rm.get('sortino', 0)}", f"Vol: {rm.get('ann_vol_pct', 0)}%")
-    c4.metric("Beta vs Nifty 50", f"{rm.get('beta_nifty', 0)}", "Circuit Breaker: 6% DD")
-
-    st.markdown(
-        """
-        <div class="clean-card">
-        <b>Formulas Actively Protecting Your ₹1 Crore Desk:</b><br>
-        • <b>Quarter-Kelly Sizing:</b> <code>0.25 × (p·b − (1−p)) / b</code> prevents over-betting even when AI confidence is high.<br>
-        • <b>95% VaR & CVaR:</b> Measures normal worst-day loss and extreme 5% crash tail loss.<br>
-        • <b>6% Drawdown Circuit Breaker:</b> Auto-exits equities into Money Market (<code>LIQUIDCASE.NS</code>) & Gold if peak drawdown crosses 6%.
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    held_mkt = [k for k, q in portfolio.get("holdings", {}).items() if q > 0 and not k.startswith("MF:")]
-    tickers = held_mkt if len(held_mkt) >= 2 else ["LIQUIDCASE.NS", "LTGILTBEES.NS", "GOLDBEES.NS", "NIFTYBEES.NS", "RELIANCE.NS"]
-    raw = yf.download(tickers, period="1y", auto_adjust=True, progress=False, threads=False)
-    cl = extract_close_df(raw, tickers).dropna()
-    if not cl.empty and cl.shape[1] >= 2:
-        cm = cl.pct_change().dropna().corr().round(2)
-        fig = go.Figure(go.Heatmap(
-            z=cm.values,
-            x=cm.columns,
-            y=cm.index,
-            colorscale="RdBu_r",
-            zmin=-1,
-            zmax=1,
-            text=cm.values,
-            texttemplate="%{text}",
-        ))
-        fig.update_layout(
-            height=360,
-            title="Multi-Asset Correlation Matrix (1Y Returns)",
-            paper_bgcolor="#0b1120",
-            plot_bgcolor="#0f172a",
-            font=dict(color="#e2e8f0"),
-            margin=dict(l=10, r=10, t=35, b=10),
-        )
-        st.plotly_chart(fig, width="stretch")
-
-
-def page_mutual_funds_treasury():
-    st.title("🏦 Mutual Funds & Money Market Treasury")
-    st.caption("Live AMFI Mutual Fund explorer (10,000+ Indian schemes via MFapi.in) + Overnight Money Market & Sovereign Bonds.")
-
-    t_prices = fetch_live_prices(["LIQUIDCASE.NS", "LTGILTBEES.NS", "GOLDBEES.NS", "SILVERBEES.NS"], {})
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Money Market (LIQUIDCASE)", f"₹{t_prices.get('LIQUIDCASE.NS', 0):,.2f}", "Overnight TREPS / T-Bills")
-    m2.metric("Govt Bonds (LTGILTBEES)", f"₹{t_prices.get('LTGILTBEES.NS', 0):,.2f}", "8–13 Yr Sovereign G-Sec")
-    m3.metric("Gold Hedge (GOLDBEES)", f"₹{t_prices.get('GOLDBEES.NS', 0):,.2f}", "Crisis Hedge")
-    m4.metric("Silver Hedge (SILVERBEES)", f"₹{t_prices.get('SILVERBEES.NS', 0):,.2f}", "Commodity Hedge")
+    if rm:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("95% Daily VaR", f"₹{rm.get('var_95_inr', 0):,.0f}", f"{rm.get('var_95_pct', 0):.2f}%")
+        c2.metric("95% Expected Shortfall (CVaR)", f"₹{rm.get('cvar_95_inr', 0):,.0f}", f"{rm.get('cvar_95_pct', 0):.2f}%")
+        c3.metric("Sharpe / Sortino", f"{rm.get('sharpe', 0):.2f}", f"Sortino: {rm.get('sortino', 0):.2f}")
+        c4.metric("Nifty 50 Beta & Vol", f"{rm.get('beta_nifty', 0):.2f}β", f"Ann Vol: {rm.get('ann_vol_pct', 0):.1f}%")
+    else:
+        st.info("Portfolio risk metrics populate after the bot completes a run with active market holdings.")
 
     st.divider()
-    st.subheader("🔎 Search Any Indian Mutual Fund (Live AMFI NAV)")
-    mf_q = st.text_input("Search Mutual Fund Name", value="Parag Parikh Flexi Cap Direct Growth")
-    if mf_q.strip():
-        matches = search_indian_mutual_funds(mf_q.strip())
-        if matches:
-            labels = [f"{m['schemeCode']} — {m['schemeName']}" for m in matches]
-            chosen = st.selectbox("Select Scheme to Inspect NAV History", labels)
-            code = chosen.split(" — ")[0]
-            meta, hist = load_mf_history(code)
-            if not hist.empty:
-                latest_nav = float(hist["nav"].iloc[-1])
-                nav_1y = float(hist[hist["date"] >= hist["date"].iloc[-1] - pd.Timedelta(days=365)]["nav"].iloc[0])
-                ret_1y = ((latest_nav / nav_1y) - 1.0) * 100 if nav_1y > 0 else 0.0
-                k1, k2, k3 = st.columns(3)
-                k1.metric("Latest Official NAV", f"₹{latest_nav:,.2f}", f"As of {hist['date'].iloc[-1].strftime('%d %b %Y')}")
-                k2.metric("1-Year Return", f"{ret_1y:+.2f}%")
-                k3.metric("Category", str(meta.get("scheme_category", "N/A"))[:28])
+    st.subheader("📐 Interactive Quarter-Kelly & Micro-Trade Risk Calculator")
+    k1, k2, k3 = st.columns(3)
+    win_p = k1.slider("Estimated Win Probability (%)", 35, 80, 56) / 100.0
+    rr = k2.slider("Reward-to-Risk Ratio", 0.8, 3.5, 1.75, 0.05)
+    cap = k3.number_input("Total Desk Capital (₹)", min_value=100_000, value=10_000_000, step=100_000)
 
-                fig = go.Figure(go.Scatter(
-                    x=hist.tail(750)["date"],
-                    y=hist.tail(750)["nav"],
-                    mode="lines",
-                    line=dict(color="#38bdf8", width=2.2),
-                    fill="tozeroy",
-                    fillcolor="rgba(56,189,248,0.12)",
-                ))
-                fig.update_layout(
-                    height=320,
-                    title=meta.get("scheme_name", "NAV History"),
-                    paper_bgcolor="#0b1120",
-                    plot_bgcolor="#0f172a",
-                    font=dict(color="#e2e8f0"),
-                    margin=dict(l=10, r=10, t=35, b=10),
-                )
-                st.plotly_chart(fig, width="stretch")
-        else:
-            st.warning("No matching Mutual Funds found for that search.")
+    raw_kelly = max(0.0, ((win_p * rr) - (1.0 - win_p)) / rr)
+    q_kelly = min(0.25 * raw_kelly, 0.08)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Full Kelly Fraction", f"{raw_kelly*100:.2f}%")
+    m2.metric("Quarter-Kelly Cap (Max 8%)", f"{q_kelly*100:.2f}%")
+    m3.metric("Suggested Position Size", f"₹{cap * q_kelly:,.0f}")
 
 
+# ==============================================================================
+# 6. PAGE 4: STRATEGY & PATTERNS
+# ==============================================================================
 def page_strategy_patterns():
     st.title("🧠 Today's AI Strategy & Detected Patterns")
-    plan, src = fetch_repo_json("daily_plan.json")
-    if not plan or not plan.get("picks"):
+    plan = load_json_fresh(PLAN_FILE)
+    picks = plan.get("picks", {}) if plan else {}
+
+    if not picks:
         st.info("Trigger **Run workflow** in GitHub Actions to run today's NSE pattern & ensemble scan.")
         return
-    st.success(f"Plan Date: **{plan.get('date')}** | Generated: **{plan.get('created_at')}** ({src})")
+
+    st.caption(f"Plan Date: **{plan.get('date')}**  |  Generated: **{plan.get('created_at')}**  |  Shortlisted Picks: **{len(picks)}**")
     rows = []
-    for t, info in plan["picks"].items():
+    for t, p in picks.items():
         rows.append({
-            "Stock": t,
-            "Bias": info.get("bias"),
-            "Quant Score (/100)": info.get("composite"),
-            "ML Up (%)": info.get("ai_prob"),
-            "News": info.get("news"),
-            "Quarter-Kelly (%)": info.get("kelly_weight"),
-            "Patterns Caught": ", ".join(info.get("patterns", [])),
-            "14D ATR (₹)": info.get("daily_atr"),
+            "Ticker": t,
+            "Bias": p.get("bias", "NEUTRAL"),
+            "Composite Score": float(p.get("composite", 50.0)),
+            "AI Win Prob (%)": float(p.get("ai_prob", 50.0)),
+            "News Sentiment": float(p.get("news", 0.0)),
+            "Kelly Weight (%)": float(p.get("kelly_weight", 0.0)),
+            "Daily ATR (₹)": float(p.get("daily_atr", 0.0)),
+            "Patterns": ", ".join(p.get("patterns", [])),
         })
-    st.dataframe(pd.DataFrame(rows).sort_values("Quant Score (/100)", ascending=False), width="stretch", hide_index=True)
+    pdf = pd.DataFrame(rows).sort_values("Composite Score", ascending=False)
 
+    bias_filter = st.multiselect("Filter by Bias", ["BULLISH", "NEUTRAL", "BEARISH"], default=["BULLISH", "NEUTRAL", "BEARISH"])
+    fdf = pdf[pdf["Bias"].isin(bias_filter)]
+    st.dataframe(fdf, use_container_width=True, hide_index=True)
 
-def page_charts():
-    st.title("📈 Stock Charts & Pattern View")
-    nse_df, _ = load_nse_stock_list()
-    nse_df["DISPLAY"] = nse_df["SYMBOL"] + " — " + nse_df["NAME OF COMPANY"]
-
-    c1, c2, c3, c4 = st.columns([3, 2, 1.5, 1.5])
-    def_i = int(nse_df.index[nse_df["TICKER"] == st.session_state.chart_ticker][0]) if st.session_state.chart_ticker in nse_df["TICKER"].values else 0
-    picked = c1.selectbox("Search NSE Stock / ETF", nse_df["DISPLAY"].tolist(), index=def_i)
-    ticker = nse_df[nse_df["DISPLAY"] == picked].iloc[0]["TICKER"]
-    custom = c2.text_input("Or Type Any Ticker (e.g. NVDA)").strip().upper()
-    if custom:
-        ticker = custom
-    st.session_state.chart_ticker = ticker
-    ctype = c3.selectbox("Graph Style", ["Candlestick", "Heikin-Ashi", "Line", "Area", "OHLC Bars"])
-    tf = c4.selectbox("Timeframe", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=3)
-
-    df = load_ohlcv(ticker, tf)
-    if df.empty:
-        st.error(f"Could not load data for `{ticker}`.")
-        return
-
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.75, 0.25])
-    if ctype == "Candlestick":
-        fig.add_trace(
-            go.Candlestick(
-                x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
-                name=ticker, increasing_line_color="#10b981", decreasing_line_color="#f43f5e",
-            ),
-            row=1, col=1,
-        )
-    elif ctype == "Heikin-Ashi":
-        hc = (df["Open"] + df["High"] + df["Low"] + df["Close"]) / 4.0
-        ho = np.zeros(len(df))
-        ho[0] = (df["Open"].iloc[0] + df["Close"].iloc[0]) / 2.0
-        for i in range(1, len(df)):
-            ho[i] = (ho[i - 1] + hc.iloc[i - 1]) / 2.0
-        hos = pd.Series(ho, index=df.index)
-        fig.add_trace(
-            go.Candlestick(
-                x=df.index, open=hos,
-                high=pd.concat([df["High"], hos, hc], axis=1).max(axis=1),
-                low=pd.concat([df["Low"], hos, hc], axis=1).min(axis=1),
-                close=hc, name="Heikin-Ashi",
-            ),
-            row=1, col=1,
-        )
-    elif ctype == "OHLC Bars":
-        fig.add_trace(
-            go.Ohlc(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name=ticker),
-            row=1, col=1,
-        )
-    elif ctype == "Area":
-        fig.add_trace(
-            go.Scatter(
-                x=df.index, y=df["Close"], mode="lines", name=ticker,
-                line=dict(color="#38bdf8", width=2.2), fill="tozeroy", fillcolor="rgba(56,189,248,0.14)",
-            ),
-            row=1, col=1,
-        )
-    else:
-        fig.add_trace(
-            go.Scatter(x=df.index, y=df["Close"], mode="lines", name=ticker, line=dict(color="#38bdf8", width=2.4)),
-            row=1, col=1,
-        )
-
-    fig.add_trace(go.Scatter(x=df.index, y=df["Close"].rolling(20).mean(), name="SMA 20", line=dict(color="#fbbf24", width=1.4)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df.index, y=df["Close"].rolling(50).mean(), name="SMA 50", line=dict(color="#a78bfa", width=1.4)), row=1, col=1)
-    if "Volume" in df.columns:
-        vcols = np.where(df["Close"] >= df["Open"], "rgba(16,185,129,0.45)", "rgba(244,63,94,0.45)")
-        fig.add_trace(go.Bar(x=df.index, y=df["Volume"], name="Volume", marker_color=vcols), row=2, col=1)
-
-    fig.update_layout(
-        height=520,
-        paper_bgcolor="#0b1120",
-        plot_bgcolor="#0f172a",
-        font=dict(color="#e2e8f0"),
-        xaxis_rangeslider_visible=False,
-        margin=dict(l=10, r=10, t=25, b=10),
+    fig = px.bar(
+        fdf, x="Ticker", y="Composite Score", color="Bias",
+        color_discrete_map={"BULLISH": "#22c55e", "NEUTRAL": "#f59e0b", "BEARISH": "#ef4444"},
+        template="plotly_dark", height=320,
     )
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, use_container_width=True)
 
 
-def page_news():
-    st.title("📰 Daily Market & Macro News Wire")
-    topic = st.segmented_control("Feed", ["India Markets", "Mutual Funds & RBI", "Global & Gold"], default="India Markets")
-    q_map = {
-        "India Markets": "Indian stock market Nifty Sensex NSE today",
-        "Mutual Funds & RBI": "India mutual funds RBI interest rate debt bonds today",
-        "Global & Gold": "global stock market Federal Reserve gold price inflation",
-    }
-    arts, sc = fetch_daily_news(q_map[topic], max_items=15)
-    st.metric("Feed Sentiment Score", f"{sc:+.2f}", "VADER (-1 Bearish to +1 Bullish)")
-    for a in arts:
-        score = a["score"]
-        if score >= 0.15:
-            cls, lbl = "badge-buy", f"BULLISH ({score:+.2f})"
-        elif score <= -0.15:
-            cls, lbl = "badge-sell", f"BEARISH ({score:+.2f})"
+# ==============================================================================
+# 7. PAGE 5: MUTUAL FUNDS & MONEY MARKET
+# ==============================================================================
+def page_mf_mm():
+    st.title("🏦 Mutual Funds & Overnight Money Market")
+    state = load_json_fresh(PORTFOLIO_FILE)
+    schemes = state.get("mf_schemes", {}) if state else {}
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Core Mutual Funds (Live AMFI NAV)")
+        mf_rows = []
+        for k, meta in schemes.items():
+            nav = fetch_live_mf_nav(meta.get("code"))
+            mf_rows.append({"Key": k, "Scheme Name": meta.get("name", k), "Code": meta.get("code"), "Latest NAV (₹)": nav})
+        if mf_rows:
+            st.dataframe(pd.DataFrame(mf_rows), use_container_width=True, hide_index=True)
         else:
-            cls, lbl = "badge-core", f"NEUTRAL ({score:+.2f})"
-        badge_html = f'<span class="{cls}">{lbl}</span>'
-        card_html = (
-            f'<div class="news-card">'
-            f'<a href="{a["link"]}" target="_blank">{a["title"]}</a>'
-            f'<div class="news-meta">{badge_html} • {a["source"]} • {a["published"]}</div>'
-            f'</div>'
-        )
-        st.markdown(card_html, unsafe_allow_html=True)
+            st.caption("Core AMFI schemes will populate after the bot runs.")
+
+    with c2:
+        st.subheader("Search Any Indian Mutual Fund")
+        q = st.text_input("Fund Name", value="Parag Parikh Flexi Cap")
+        if q.strip():
+            try:
+                res = requests.get("https://api.mfapi.in/mf/search", params={"q": q.strip()}, timeout=8).json()[:10]
+                if res:
+                    st.dataframe(pd.DataFrame(res), use_container_width=True, hide_index=True)
+            except Exception as e:
+                st.warning(f"MFapi lookup temporarily unavailable: {e}")
+
+    st.divider()
+    st.subheader("💵 LIQUIDCASE.NS (Overnight TREPS / Money Market ETF)")
+    mm_df = yf.download("LIQUIDCASE.NS", period="6mo", auto_adjust=True, progress=False, threads=False)
+    if mm_df is not None and not mm_df.empty:
+        if isinstance(mm_df.columns, pd.MultiIndex):
+            mm_df.columns = mm_df.columns.get_level_values(0)
+        fig = px.line(mm_df.reset_index(), x="Date", y="Close", title="LIQUIDCASE.NS Growth NAV (6M)", template="plotly_dark")
+        st.plotly_chart(fig, use_container_width=True)
 
 
+# ==============================================================================
+# 8. PAGE 6: STOCK CHARTS
+# ==============================================================================
+def page_stock_charts():
+    st.title("📈 Live NSE Stock Charts")
+    c1, c2 = st.columns([2, 1])
+    ticker = c1.text_input("NSE Ticker (include .NS)", value="RELIANCE.NS").strip().upper()
+    period = c2.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y"], index=2)
+
+    df = yf.download(ticker, period=period, auto_adjust=True, progress=False, threads=False)
+    if df is None or df.empty:
+        st.warning(f"No data returned for `{ticker}`.")
+        return
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df = df.dropna(subset=["Close"])
+    df["EMA9"] = df["Close"].ewm(span=9).mean()
+    df["EMA21"] = df["Close"].ewm(span=21).mean()
+
+    fig = go.Figure(data=[
+        go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="Price"),
+        go.Scatter(x=df.index, y=df["EMA9"], line=dict(color="#38bdf8", width=1.5), name="EMA 9"),
+        go.Scatter(x=df.index, y=df["EMA21"], line=dict(color="#f59e0b", width=1.5), name="EMA 21"),
+    ])
+    fig.update_layout(template="plotly_dark", height=480, xaxis_rangeslider_visible=False)
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ==============================================================================
+# 9. PAGE 7: DAILY NEWS
+# ==============================================================================
+def page_daily_news():
+    st.title("📰 Live Indian Market News & Sentiment")
+    query = st.text_input("News Search", value="NSE Nifty Indian stock market")
+    analyzer = SentimentIntensityAnalyzer()
+    url = f"https://news.google.com/rss/search?q={urllib.parse.quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
+    try:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
+        root = ET.fromstring(r.content)
+        for item in root.findall(".//item")[:15]:
+            title = item.findtext("title") or ""
+            link = item.findtext("link") or ""
+            pub = item.findtext("pubDate") or ""
+            score = analyzer.polarity_scores(title)["compound"]
+            badge = "🟢 Bullish" if score >= 0.15 else ("🔴 Bearish" if score <= -0.15 else "⚪ Neutral")
+            st.markdown(f"**{badge} ({score:+.2f})** — [{title}]({link})  \n*{pub}*")
+    except Exception as e:
+        st.warning(f"Could not fetch live news right now: {e}")
+
+
+# ==============================================================================
+# 10. PAGE 8: ALL LISTED STOCKS
+# ==============================================================================
 def page_all_stocks():
-    nse_df, _ = load_nse_stock_list()
-    st.title(f"📋 All Listed NSE Stocks ({len(nse_df):,})")
-    f1, f2 = st.columns([3, 1])
-    q = f1.text_input("Search Company Name or Symbol").strip().upper()
-    letter = f2.selectbox("Starting Letter", ["ALL"] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + ["0-9"])
-    filt = nse_df.copy()
-    if q:
-        filt = filt[
-            filt["SYMBOL"].str.upper().str.contains(q, na=False)
-            | filt["NAME OF COMPANY"].str.upper().str.contains(q, na=False)
+    df = load_all_nse_stocks()
+    st.title(f"📋 All Listed NSE Stocks ({len(df):,})")
+    c1, c2 = st.columns([3, 1])
+    search = c1.text_input("Search Company Name or Symbol", "")
+    letters = ["ALL"] + sorted(list({s[0].upper() for s in df["SYMBOL"].dropna().astype(str) if s}))
+    letter = c2.selectbox("Starting Letter", letters)
+
+    view = df.copy()
+    if letter != "ALL":
+        view = view[view["SYMBOL"].str.upper().str.startswith(letter)]
+    if search.strip():
+        q = search.strip().lower()
+        view = view[
+            view["SYMBOL"].str.lower().str.contains(q, na=False)
+            | view["NAME OF COMPANY"].str.lower().str.contains(q, na=False)
         ]
-    if letter == "0-9":
-        filt = filt[filt["SYMBOL"].str[0].str.isdigit()]
-    elif letter != "ALL":
-        filt = filt[filt["SYMBOL"].str.upper().str.startswith(letter)]
-    st.dataframe(filt[["SYMBOL", "NAME OF COMPANY", "TICKER"]].reset_index(drop=True), width="stretch", height=580, hide_index=True)
+    st.dataframe(view, use_container_width=True, hide_index=True, height=560)
 
 
 # ==============================================================================
-# 5. MULTI-PAGE NAVIGATION
+# 11. MULTI-PAGE NAVIGATION
 # ==============================================================================
-NAV_LIVE = st.Page(page_live_desk, title="Live ₹1Cr Desk", icon="🔴", url_path="live", default=True)
-NAV_CHAT = st.Page(page_ai_chat, title="AI Quant Chat", icon="💬", url_path="chat")
-NAV_RISK = st.Page(page_risk_lab, title="Risk & Math Lab", icon="🛡️", url_path="risk")
-NAV_MF = st.Page(page_mutual_funds_treasury, title="Mutual Funds & MM", icon="🏦", url_path="treasury")
-NAV_PLAN = st.Page(page_strategy_patterns, title="Strategy & Patterns", icon="🧠", url_path="plan")
-NAV_CHARTS = st.Page(page_charts, title="Stock Charts", icon="📈", url_path="charts")
-NAV_NEWS = st.Page(page_news, title="Daily News", icon="📰", url_path="news")
-NAV_ALL = st.Page(page_all_stocks, title="All Listed Stocks", icon="📋", url_path="stocks")
-
-pg = st.navigation(
-    {
-        "Institutional Desk": [NAV_LIVE, NAV_CHAT, NAV_RISK, NAV_PLAN],
-        "Multi-Asset Markets": [NAV_MF, NAV_CHARTS, NAV_NEWS, NAV_ALL],
-    },
-    position="sidebar",
-)
+pg = st.navigation({
+    "Institutional Desk": [
+        st.Page(page_live_desk, title="Live ₹1Cr Desk", icon="🔴", url_path="live-desk", default=True),
+        st.Page(page_ai_chat, title="AI Quant Chat", icon="💬", url_path="ai-chat"),
+        st.Page(page_risk_lab, title="Risk & Math Lab", icon="🛡️", url_path="risk-lab"),
+        st.Page(page_strategy_patterns, title="Strategy & Patterns", icon="🧠", url_path="strategy-patterns"),
+    ],
+    "Multi-Asset Markets": [
+        st.Page(page_mf_mm, title="Mutual Funds & MM", icon="🏦", url_path="mutual-funds"),
+        st.Page(page_stock_charts, title="Stock Charts", icon="📈", url_path="stock-charts"),
+        st.Page(page_daily_news, title="Daily News", icon="📰", url_path="daily-news"),
+        st.Page(page_all_stocks, title="All Listed Stocks", icon="📋", url_path="all-stocks"),
+    ],
+})
 pg.run()
