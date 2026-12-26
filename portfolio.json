@@ -1,7 +1,7 @@
 {
   "schema_version": "institutional_1cr_v1",
   "starting_cash": 10000000.0,
-  "cash": 199523.59041051997,
+  "cash": 199763.04205256095,
   "holdings": {
     "MF:NIFTY50_IDX": 3892.968,
     "MF:PARAG_FLEXI": 6228.945,
@@ -9,8 +9,8 @@
     "GOLDBEES.NS": 6789,
     "SILVERBEES.NS": 2125,
     "LAURUSLABS.NS": 412,
-    "DIVISLAB.NS": 87,
-    "LIQUIDCASE.NS": 4889,
+    "DIVISLAB.NS": 0,
+    "LIQUIDCASE.NS": 14441,
     "TECHM.NS": 671,
     "HCLTECH.NS": 431,
     "SBIN.NS": 549,
@@ -25,8 +25,8 @@
     "GOLDBEES.NS": 103.09441244506837,
     "SILVERBEES.NS": 141.1113438873291,
     "LAURUSLABS.NS": 2913.3635000000004,
-    "DIVISLAB.NS": 12894.3125,
-    "LIQUIDCASE.NS": 117.72883316802978,
+    "DIVISLAB.NS": 0.0,
+    "LIQUIDCASE.NS": 117.72221899566904,
     "TECHM.NS": 893.5710000000001,
     "HCLTECH.NS": 1392.0685044433594,
     "SBIN.NS": 1093.1102088867187,
@@ -52,7 +52,6 @@
   },
   "peak_price": {
     "LAURUSLABS.NS": 2923.0,
-    "DIVISLAB.NS": 12943.0,
     "TECHM.NS": 892.5,
     "HCLTECH.NS": 1390.4000244140625,
     "SBIN.NS": 1091.800048828125,
@@ -62,17 +61,15 @@
   },
   "stop_price": {
     "LAURUSLABS.NS": 2908.65,
-    "DIVISLAB.NS": 12875.89,
-    "TECHM.NS": 885.36,
-    "HCLTECH.NS": 1379.28,
-    "SBIN.NS": 1083.07,
-    "BAJFINANCE.NS": 1061.74,
-    "TITAN.NS": 4755.55,
-    "CIPLA.NS": 1519.74
+    "TECHM.NS": 886.47,
+    "HCLTECH.NS": 1384.54,
+    "SBIN.NS": 1086.86,
+    "BAJFINANCE.NS": 1066.06,
+    "TITAN.NS": 4773.35,
+    "CIPLA.NS": 1525.24
   },
   "target_price": {
     "LAURUSLABS.NS": 3218.78,
-    "DIVISLAB.NS": 13839.0,
     "TECHM.NS": 908.57,
     "HCLTECH.NS": 1415.43,
     "SBIN.NS": 1111.45,
@@ -250,6 +247,22 @@
       "Qty": 391,
       "Price (\u20b9)": 1532.0,
       "Reason": "Engine B [MEAN_REVERSION_SCALP] | AI 58.2/100 | RSI 25 | 50% Book @ Rs 1543.49 | Stop Rs 1519.74 | Target Rs 1559.58"
+    },
+    {
+      "Time": "2026-12-26 15:15 IST",
+      "Action": "AUTO SELL",
+      "Asset": "DIVISLAB.NS",
+      "Qty": 87,
+      "Price (\u20b9)": 12943.0,
+      "Reason": "EOD MICRO-PROFIT LOCK (+0.38%) | P&L Rs +2,885"
+    },
+    {
+      "Time": "2026-12-26 15:15 IST",
+      "Action": "MM SWEEP",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 9552,
+      "Price (\u20b9)": 117.66,
+      "Reason": "Treasury Sweep: Idle capital earning overnight TREPS yield"
     }
   ],
   "equity_history": [
@@ -267,9 +280,9 @@
     },
     {
       "date": "2026-12-26",
-      "total_value": 9985098.27,
-      "cash": 199523.59,
-      "pnl": -14901.73
+      "total_value": 9983185.07,
+      "cash": 199763.04,
+      "pnl": -16814.93
     }
   ],
   "latest_signals": {
@@ -501,19 +514,19 @@
     }
   },
   "risk_metrics": {
-    "var_95_pct": -1.12,
-    "var_95_inr": 112013.0,
-    "cvar_95_pct": -1.73,
-    "cvar_95_inr": 172683.0,
-    "ann_vol_pct": 12.97,
-    "sharpe": 1.41,
-    "sortino": 2.09,
-    "beta_nifty": 0.67
+    "var_95_pct": -0.99,
+    "var_95_inr": 99165.0,
+    "cvar_95_pct": -1.56,
+    "cvar_95_inr": 155913.0,
+    "ann_vol_pct": 11.39,
+    "sharpe": 0.91,
+    "sortino": 1.32,
+    "beta_nifty": 0.6
   },
   "peak_portfolio_value": 10002045.65968062,
   "circuit_breaker": false,
-  "last_daily_summary_date": "2026-12-25",
-  "last_run": "2026-12-26 13:46 IST",
+  "last_daily_summary_date": "2026-12-26",
+  "last_run": "2026-12-26 15:15 IST",
   "scaled_out": {
     "TECHM.NS": false,
     "HCLTECH.NS": false,
@@ -531,5 +544,5 @@
     "CIPLA.NS": "MEAN_REVERSION_SCALP"
   },
   "engine_b_peak_pnl": 8206.050499999841,
-  "realized_micro_pnl": 0.0
+  "realized_micro_pnl": 2884.563300000038
 }
