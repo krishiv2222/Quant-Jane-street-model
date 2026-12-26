@@ -1,11 +1,10 @@
 name: Autonomous Intraday Quant Bot
 
 on:
-  schedule:
-    # Runs every 30 min during NSE hours (04:00-09:30 UTC = 9:30 AM-3:00 PM IST, Mon-Fri)
-    - cron: '0,30 4-9 * * 1-5'
-    # Final pre-close run at 09:45 UTC (3:15 PM IST, Mon-Fri)
-    - cron: '45 9 * * 1-5'
+    schedule:
+    # Runs every 15 min during NSE market hours (03:45-09:45 UTC = 9:15 AM-3:15 PM IST, Mon-Fri)
+    - cron: '*/15 4-9 * * 1-5'
+    - cron: '45 3 * * 1-5'
   workflow_dispatch:
 
 permissions:
