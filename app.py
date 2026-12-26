@@ -51,13 +51,96 @@ CORE_ASSET_CLASSES = {"Mutual Fund", "Govt Bond", "Commodity Hedge", "Money Mark
 
 
 # ==============================================================================
-# 2. DATA LOADERS & LIVE MARKET PRICING
+# 2. INDIAN CURRENCY FORMATTING & RESPONSIVE KPI CARDS (NO IPAD TRUNCATION)
+# ==============================================================================
+def fmt_inr(val, signed=False, decimals=0):
+    try:
+        if pd.isna(val):
+            return "—"
+        num = float(val)
+    except Exception:
+        return "—"
+    neg = num < 0
+    num = abs(num)
+    fixed = f"{num:.{decimals}f}"
+    int_part, dec_part = fixed.split(".") if decimals > 0 else (fixed, "")
+    if len(int_part) > 3:
+        last3 = int_part[-3:]
+        rest = int_part[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.append(rest)
+        int_fmt = ",".join(reversed(groups)) + "," + last3
+    else:
+        int_fmt = int_part
+    sign = "-" if neg else ("+" if signed and num > 0 else "")
+    suffix = f".{dec_part}" if decimals > 0 else ""
+    return f"{sign}₹{int_fmt}{suffix}"
+
+
+def fmt_cr_lakh(val):
+    try:
+        num = float(val)
+    except Exception:
+        return ""
+    sign = "-" if num < 0 else ""
+    a = abs(num)
+    if a >= 10_000_000:
+        return f"{sign}₹{a / 10_000_000:.2f} Cr"
+    if a >= 100_000:
+        return f"{sign}₹{a / 100_000:.2f} L"
+    return f"{sign}₹{a:,.0f}"
+
+
+def pnl_color(val):
+    try:
+        num = float(val)
+        if num > 0:
+            return "#22c55e"
+        if num < 0:
+            return "#ef4444"
+    except Exception:
+        pass
+    return "#f8fafc"
+
+
+def render_kpi_grid(cards, min_width_px=210):
+    items_html = []
+    for c in cards:
+        val_col = c.get("color", "#f8fafc")
+        sub_col = c.get("sub_color", "#94a3b8")
+        items_html.append(
+            '<div style="background:#111827;border:1px solid #334155;border-radius:10px;padding:14px 16px;">'
+            f'<div style="font-size:12px;color:#94a3b8;font-weight:600;text-transform:uppercase;'
+            f'letter-spacing:0.4px;margin-bottom:6px;">{c["label"]}</div>'
+            f'<div style="font-size:22px;color:{val_col};font-weight:700;line-height:1.25;'
+            f'white-space:normal;word-break:break-word;">{c["value"]}</div>'
+            f'<div style="font-size:13px;color:{sub_col};margin-top:6px;">{c.get("sub", "")}</div>'
+            '</div>'
+        )
+    html = (
+        f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax({min_width_px}px,1fr));'
+        f'gap:12px;margin:8px 0 16px 0;">'
+        + "".join(items_html)
+        + "</div>"
+    )
+    st.markdown(html, unsafe_allow_html=True)
+
+
+# ==============================================================================
+# 3. DATA LOADERS & LIVE MARKET PRICING
 # ==============================================================================
 @st.cache_data(ttl=60, show_spinner=False)
 def load_json_fresh(filename):
-    """Tries fresh GitHub raw first so Actions updates appear immediately, then falls back to disk."""
     try:
-        r = requests.get(f"{REPO_RAW_BASE}/{filename}", params={"t": int(datetime.now().timestamp() // 60)}, timeout=6)
+        r = requests.get(
+            f"{REPO_RAW_BASE}/{filename}",
+            params={"t": int(datetime.now().timestamp() // 60)},
+            timeout=6,
+        )
         if r.status_code == 200:
             return r.json()
     except Exception:
@@ -144,7 +227,6 @@ def load_all_nse_stocks():
 
 
 def compute_live_portfolio_snapshot(state):
-    """Builds live mark-to-market valuations and active profit rows for Engine A & Engine B."""
     starting_cash = float(state.get("starting_cash", STARTING_CASH_DEFAULT))
     cash = float(state.get("cash", starting_cash))
     holdings = state.get("holdings", {}) or {}
@@ -193,8 +275,8 @@ def compute_live_portfolio_snapshot(state):
             "Active Profit (₹)": round(active_pnl, 2),
             "Return (%)": round(active_pct, 2),
             "50% Booked": "Yes" if scaled_out.get(asset) else "No",
-            "Stop (₹)": round(float(stop_price[asset]), 2) if asset in stop_price else None,
-            "Target (₹)": round(float(target_price[asset]), 2) if asset in target_price else None,
+            "Stop (₹)": round(float(stop_price[asset]), 2) if asset in stop_price else np.nan,
+            "Target (₹)": round(float(target_price[asset]), 2) if asset in target_price else np.nan,
         })
 
     df = pd.DataFrame(rows)
@@ -215,35 +297,53 @@ def compute_live_portfolio_snapshot(state):
     eng_b_pnl = float(eng_b_df["Active Profit (₹)"].sum()) if not eng_b_df.empty else 0.0
     eng_a_val = float(eng_a_df["Live Value (₹)"].sum()) if not eng_a_df.empty else 0.0
     eng_a_pnl = float(eng_a_df["Active Profit (₹)"].sum()) if not eng_a_df.empty else 0.0
-
     mm_val = float(df.loc[df["Asset"] == "LIQUIDCASE.NS", "Live Value (₹)"].sum()) if not df.empty else 0.0
 
     return {
-        "df": df,
-        "eng_b_df": eng_b_df,
-        "eng_a_df": eng_a_df,
-        "starting_cash": starting_cash,
-        "cash": cash,
-        "mm_val": mm_val,
-        "total_invested": total_invested,
-        "total_holdings_val": total_holdings_val,
-        "total_value": total_value,
-        "total_net_pnl": total_net_pnl,
-        "total_net_pct": total_net_pct,
-        "total_active_pnl": total_active_pnl,
-        "total_active_pct": total_active_pct,
+        "df": df, "eng_b_df": eng_b_df, "eng_a_df": eng_a_df,
+        "starting_cash": starting_cash, "cash": cash, "mm_val": mm_val,
+        "total_invested": total_invested, "total_holdings_val": total_holdings_val,
+        "total_value": total_value, "total_net_pnl": total_net_pnl, "total_net_pct": total_net_pct,
+        "total_active_pnl": total_active_pnl, "total_active_pct": total_active_pct,
         "realized_micro_pnl": realized_micro_pnl,
-        "eng_b_val": eng_b_val,
-        "eng_b_pnl": eng_b_pnl,
-        "eng_a_val": eng_a_val,
-        "eng_a_pnl": eng_a_pnl,
+        "eng_b_val": eng_b_val, "eng_b_pnl": eng_b_pnl,
+        "eng_a_val": eng_a_val, "eng_a_pnl": eng_a_pnl,
     }
 
 
-def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)")):
-    """Safely highlights positive profits in green and losses in red across pandas versions."""
+def build_table_with_total(df, cols, label_col="Asset"):
+    view = df.sort_values("Active Profit (₹)", ascending=False)[cols].copy()
+    if "Qty" in view.columns:
+        view["Qty"] = view["Qty"].apply(
+            lambda q: f"{q:,.3f}".rstrip("0").rstrip(".") if isinstance(q, float) else f"{int(q):,}"
+        )
+    tot_inv = float(df["Invested (₹)"].sum()) if "Invested (₹)" in df.columns else 0.0
+    tot_val = float(df["Live Value (₹)"].sum()) if "Live Value (₹)" in df.columns else 0.0
+    tot_pnl = float(df["Active Profit (₹)"].sum()) if "Active Profit (₹)" in df.columns else 0.0
+    tot_ret = (tot_pnl / tot_inv * 100.0) if tot_inv > 0 else 0.0
+
+    total_row = {c: np.nan for c in cols}
+    for c in cols:
+        if c == label_col:
+            total_row[c] = "TOTAL"
+        elif c in ("Sleeve", "Class", "Strategy", "Qty", "50% Booked"):
+            total_row[c] = ""
+        elif c == "Invested (₹)":
+            total_row[c] = round(tot_inv, 2)
+        elif c == "Live Value (₹)":
+            total_row[c] = round(tot_val, 2)
+        elif c == "Active Profit (₹)":
+            total_row[c] = round(tot_pnl, 2)
+        elif c == "Return (%)":
+            total_row[c] = round(tot_ret, 2)
+    return pd.concat([view, pd.DataFrame([total_row])], ignore_index=True)
+
+
+def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)"), label_col="Asset"):
     def color_val(v):
         try:
+            if pd.isna(v):
+                return ""
             num = float(v)
             if num > 0:
                 return "color: #22c55e; font-weight: 600;"
@@ -253,17 +353,23 @@ def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)")):
             pass
         return ""
 
+    def highlight_total(row):
+        if label_col in row.index and str(row[label_col]) == "TOTAL":
+            return ["background-color: #1e293b; font-weight: 700;"] * len(row)
+        return [""] * len(row)
+
     try:
-        styler = df.style
+        styler = df.style.apply(highlight_total, axis=1)
         subset = [c for c in pnl_cols if c in df.columns]
         if subset:
             styler = styler.map(color_val, subset=subset) if hasattr(styler, "map") else styler.applymap(color_val, subset=subset)
         fmt = {}
         for c in df.columns:
             if "(₹)" in c:
-                fmt[c] = "₹{:,.2f}"
+                is_pnl = c == "Active Profit (₹)"
+                fmt[c] = lambda x, s=is_pnl: fmt_inr(x, signed=s, decimals=2)
             elif "(%)" in c:
-                fmt[c] = "{:+.2f}%"
+                fmt[c] = lambda x: "—" if pd.isna(x) else f"{float(x):+.2f}%"
         if fmt:
             styler = styler.format(fmt, na_rep="—")
         return styler
@@ -272,10 +378,10 @@ def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)")):
 
 
 # ==============================================================================
-# 3. PAGE 1: LIVE ₹1Cr DESK (WITH ACTIVE PROFITS COMMAND CENTER)
+# 4. PAGE 1: LIVE ₹1Cr DESK (FULL UNCLIPPED TOTALS & ACTIVE PROFITS)
 # ==============================================================================
 def page_live_desk():
-    top_l, top_r = st.columns([4, 1])
+    top_l, top_r = st.columns([3, 1])
     with top_l:
         st.title("🔴 Live ₹1Cr Dual-Engine Desk")
     with top_r:
@@ -286,7 +392,7 @@ def page_live_desk():
 
     state = load_json_fresh(PORTFOLIO_FILE)
     if not state:
-        st.info("No `portfolio.json` found yet. Trigger **Run workflow** in GitHub Actions to launch your ₹1 Crore Desk.")
+        st.warning("No `portfolio.json` found yet. Trigger **Run workflow** in GitHub Actions to launch your ₹1 Crore Desk.")
         return
 
     snap = compute_live_portfolio_snapshot(state)
@@ -295,57 +401,83 @@ def page_live_desk():
     cb_status = "🛑 CIRCUIT BREAKER ACTIVE" if state.get("circuit_breaker") else "🟢 ACTIVE & RUNNING"
     st.caption(f"Live Mark-to-Market: **{now_str}**  |  Last Bot Run: **{last_run}**  |  Status: **{cb_status}**")
 
-    # --- LIVE ACTIVE PROFITS & TOTAL PORTFOLIO SCORECARD ---
-    st.subheader("💰 Active Profits & Total Portfolio Overview")
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric(
-        "Total Portfolio Value",
-        f"₹{snap['total_value']:,.0f}",
-        f"{snap['total_net_pct']:+.2f}% vs ₹1Cr",
-    )
-    c2.metric(
-        "Total Net Profit / Loss",
-        f"₹{snap['total_net_pnl']:+,.0f}",
-        f"Open + Booked Combined",
-    )
-    c3.metric(
-        "Active Open Profit (Live)",
-        f"₹{snap['total_active_pnl']:+,.0f}",
-        f"{snap['total_active_pct']:+.2f}% on invested",
-    )
-    c4.metric(
-        "Booked Micro-Profit",
-        f"₹{snap['realized_micro_pnl']:+,.0f}",
-        "Realized into cash",
-    )
-    c5.metric(
-        "Cash + Liquid Reserve",
-        f"₹{(snap['cash'] + snap['mm_val']):,.0f}",
-        f"Cash: ₹{snap['cash']:,.0f}",
-    )
+    # --- FULL-WIDTH RESPONSIVE TOTAL PORTFOLIO & ACTIVE PROFITS CARDS ---
+    st.subheader("💰 Total Portfolio & Active Profits")
+    render_kpi_grid([
+        {
+            "label": "Total Portfolio Value",
+            "value": fmt_inr(snap["total_value"]),
+            "sub": f"{fmt_cr_lakh(snap['total_value'])}  •  {snap['total_net_pct']:+.2f}% vs ₹1 Cr",
+            "color": "#f8fafc",
+            "sub_color": pnl_color(snap["total_net_pnl"]),
+        },
+        {
+            "label": "Total Net Profit / Loss",
+            "value": fmt_inr(snap["total_net_pnl"], signed=True),
+            "sub": f"{snap['total_net_pct']:+.2f}% total return (Open + Booked)",
+            "color": pnl_color(snap["total_net_pnl"]),
+        },
+        {
+            "label": "Active Open Profit (Live)",
+            "value": fmt_inr(snap["total_active_pnl"], signed=True),
+            "sub": f"{snap['total_active_pct']:+.2f}% on {fmt_cr_lakh(snap['total_invested'])} invested",
+            "color": pnl_color(snap["total_active_pnl"]),
+        },
+        {
+            "label": "Booked Micro-Profit",
+            "value": fmt_inr(snap["realized_micro_pnl"], signed=True),
+            "sub": "Realized profit locked into cash",
+            "color": pnl_color(snap["realized_micro_pnl"]),
+        },
+        {
+            "label": "Total Holdings Value",
+            "value": fmt_inr(snap["total_holdings_val"]),
+            "sub": f"{len(snap['df'])} active positions ({fmt_cr_lakh(snap['total_holdings_val'])})",
+            "color": "#38bdf8",
+        },
+        {
+            "label": "Cash + Liquid Reserve",
+            "value": fmt_inr(snap["cash"] + snap["mm_val"]),
+            "sub": f"Cash: {fmt_inr(snap['cash'])}  •  MM: {fmt_inr(snap['mm_val'])}",
+            "color": "#e2e8f0",
+        },
+    ], min_width_px=215)
 
-    # --- DUAL-ENGINE PROFIT SPLIT BANNER ---
-    st.divider()
-    e1, e2 = st.columns(2)
-    with e1:
-        eng_b_total_profit = snap["eng_b_pnl"] + snap["realized_micro_pnl"]
-        eng_b_share = (snap["eng_b_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
-        st.markdown("### ⚡ Engine B — Active Micro-Trades (60% Sleeve)")
-        b1, b2, b3 = st.columns(3)
-        b1.metric("Active Micro Capital", f"₹{snap['eng_b_val']:,.0f}", f"{eng_b_share:.1f}% deployed")
-        b2.metric("Live Open Profit", f"₹{snap['eng_b_pnl']:+,.0f}", f"{len(snap['eng_b_df'])} open trades")
-        b3.metric("Total Micro P&L", f"₹{eng_b_total_profit:+,.0f}", "Open + Booked")
+    # --- DUAL-ENGINE SPLIT (AUTO-WRAPPING CARDS) ---
+    eng_b_total_profit = snap["eng_b_pnl"] + snap["realized_micro_pnl"]
+    eng_b_share = (snap["eng_b_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
+    eng_a_share = (snap["eng_a_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
 
-    with e2:
-        eng_a_share = (snap["eng_a_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
-        st.markdown("### 🛡️ Engine A — Defensive Core (40% Sleeve)")
-        a1, a2, a3 = st.columns(3)
-        a1.metric("Defensive Core Value", f"₹{snap['eng_a_val']:,.0f}", f"{eng_a_share:.1f}% of desk")
-        a2.metric("Core Active Profit", f"₹{snap['eng_a_pnl']:+,.0f}", f"{len(snap['eng_a_df'])} core assets")
-        a3.metric("Liquid Floor (MM)", f"₹{snap['mm_val']:,.0f}", "LIQUIDCASE.NS")
+    st.subheader("⚡ Engine B (60% Active Micro) vs 🛡️ Engine A (40% Core)")
+    render_kpi_grid([
+        {
+            "label": "⚡ Engine B Active Capital",
+            "value": fmt_inr(snap["eng_b_val"]),
+            "sub": f"{eng_b_share:.1f}% of portfolio  •  {len(snap['eng_b_df'])} open trades",
+            "color": "#f59e0b",
+        },
+        {
+            "label": "⚡ Engine B Total Micro P&L",
+            "value": fmt_inr(eng_b_total_profit, signed=True),
+            "sub": f"Open: {fmt_inr(snap['eng_b_pnl'], signed=True)}  •  Booked: {fmt_inr(snap['realized_micro_pnl'], signed=True)}",
+            "color": pnl_color(eng_b_total_profit),
+        },
+        {
+            "label": "🛡️ Engine A Core Capital",
+            "value": fmt_inr(snap["eng_a_val"]),
+            "sub": f"{eng_a_share:.1f}% of portfolio  •  {len(snap['eng_a_df'])} core assets",
+            "color": "#38bdf8",
+        },
+        {
+            "label": "🛡️ Engine A Core Active P&L",
+            "value": fmt_inr(snap["eng_a_pnl"], signed=True),
+            "sub": f"Includes Bonds, Gold/Silver, MFs & LIQUIDCASE",
+            "color": pnl_color(snap["eng_a_pnl"]),
+        },
+    ], min_width_px=220)
 
-    # --- LIVE ACTIVE PROFITS TABLES (TABBED BY ALL / ENGINE B / ENGINE A) ---
-    st.subheader("📊 Live Active Profits by Position")
+    # --- LIVE ACTIVE PROFITS TABLES WITH TOTAL ROWS ---
+    st.subheader("📊 Live Active Profits by Position (with Totals)")
     tab_all, tab_b, tab_a = st.tabs([
         f"All Active Holdings ({len(snap['df'])})",
         f"⚡ Active Micro-Trades ({len(snap['eng_b_df'])})",
@@ -356,31 +488,36 @@ def page_live_desk():
         if snap["df"].empty:
             st.info("No active holdings yet. Trigger your bot workflow in GitHub Actions.")
         else:
-            show_all = snap["df"][[
+            cols_all = [
                 "Asset", "Sleeve", "Class", "Qty", "Avg Buy (₹)", "Live Price (₹)",
-                "Live Value (₹)", "Active Profit (₹)", "Return (%)",
-            ]].sort_values("Active Profit (₹)", ascending=False)
-            st.dataframe(style_pnl_dataframe(show_all), use_container_width=True, hide_index=True)
+                "Invested (₹)", "Live Value (₹)", "Active Profit (₹)", "Return (%)",
+            ]
+            tbl_all = build_table_with_total(snap["df"], cols_all, label_col="Asset")
+            st.dataframe(style_pnl_dataframe(tbl_all), use_container_width=True, hide_index=True)
 
     with tab_b:
         if snap["eng_b_df"].empty:
-            st.info("No open Engine B micro-trades right now (idle Engine B capital is earning overnight yield in LIQUIDCASE.NS).")
+            st.info("No open Engine B micro-trades right now (idle capital earns overnight yield in LIQUIDCASE.NS).")
         else:
-            show_b = snap["eng_b_df"][[
+            cols_b = [
                 "Asset", "Strategy", "Qty", "Avg Buy (₹)", "Live Price (₹)",
-                "Active Profit (₹)", "Return (%)", "50% Booked", "Stop (₹)", "Target (₹)",
-            ]].sort_values("Active Profit (₹)", ascending=False)
-            st.dataframe(style_pnl_dataframe(show_b), use_container_width=True, hide_index=True)
+                "Invested (₹)", "Live Value (₹)", "Active Profit (₹)", "Return (%)",
+                "50% Booked", "Stop (₹)", "Target (₹)",
+            ]
+            tbl_b = build_table_with_total(snap["eng_b_df"], cols_b, label_col="Asset")
+            st.dataframe(style_pnl_dataframe(tbl_b), use_container_width=True, hide_index=True)
 
     with tab_a:
         if snap["eng_a_df"].empty:
             st.info("Engine A core allocations will appear after the next bot run.")
         else:
-            show_a = snap["eng_a_df"][[
-                "Display", "Class", "Qty", "Avg Buy (₹)", "Live Price (₹)",
-                "Live Value (₹)", "Active Profit (₹)", "Return (%)",
-            ]].rename(columns={"Display": "Asset"}).sort_values("Active Profit (₹)", ascending=False)
-            st.dataframe(style_pnl_dataframe(show_a), use_container_width=True, hide_index=True)
+            core_src = snap["eng_a_df"].drop(columns=["Asset"]).rename(columns={"Display": "Asset"})
+            cols_a = [
+                "Asset", "Class", "Qty", "Avg Buy (₹)", "Live Price (₹)",
+                "Invested (₹)", "Live Value (₹)", "Active Profit (₹)", "Return (%)",
+            ]
+            tbl_a = build_table_with_total(core_src, cols_a, label_col="Asset")
+            st.dataframe(style_pnl_dataframe(tbl_a), use_container_width=True, hide_index=True)
 
     # --- VISUAL CHARTS: PROFIT CONTRIBUTION + ALLOCATION + EQUITY CURVE ---
     st.divider()
@@ -395,7 +532,7 @@ def page_live_desk():
                 y=p_df["Asset"],
                 orientation="h",
                 marker_color=p_df["Color"],
-                text=[f"₹{v:+,.0f} ({r:+.2f}%)" for v, r in zip(p_df["Active Profit (₹)"], p_df["Return (%)"])],
+                text=[f"{fmt_inr(v, signed=True)} ({r:+.2f}%)" for v, r in zip(p_df["Active Profit (₹)"], p_df["Return (%)"])],
                 textposition="auto",
             ))
             fig_bar.update_layout(
@@ -428,10 +565,9 @@ def page_live_desk():
             fig_pie.update_layout(height=360, margin=dict(l=10, r=10, t=10, b=10))
             st.plotly_chart(fig_pie, use_container_width=True)
 
-    # --- EQUITY CURVE ---
     hist = state.get("equity_history", [])
     if hist:
-        st.subheader("📉 Total Portfolio Equity & Cumulative Profit Curve")
+        st.subheader("📉 Total Portfolio Equity Curve")
         hdf = pd.DataFrame(hist)
         fig_eq = go.Figure()
         fig_eq.add_trace(go.Scatter(
@@ -442,18 +578,16 @@ def page_live_desk():
         fig_eq.update_layout(template="plotly_dark", height=280, margin=dict(l=10, r=10, t=10, b=10))
         st.plotly_chart(fig_eq, use_container_width=True)
 
-    # --- EXECUTION & PROFIT LOG ---
     trades = state.get("trades", [])
     st.subheader(f"🧾 Recent Trade & Profit Realization Log ({len(trades)} total)")
     if trades:
-        tdf = pd.DataFrame(reversed(trades[-50:]))
-        st.dataframe(tdf, use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(reversed(trades[-50:])), use_container_width=True, hide_index=True)
     else:
         st.info("No trades logged yet.")
 
 
 # ==============================================================================
-# 4. PAGE 2: AI QUANT CHAT (GEMINI + LIVE NSE DATA + LIVE PORTFOLIO PROFITS)
+# 5. PAGE 2: AI QUANT CHAT
 # ==============================================================================
 def extract_tickers_from_prompt(prompt):
     found = []
@@ -551,15 +685,15 @@ def page_ai_chat():
             top_pos = ""
             if not snap["df"].empty:
                 top_pos = "\n".join(
-                    f"- {r['Asset']} ({r['Sleeve']}): Qty {r['Qty']} @ Avg ₹{r['Avg Buy (₹)']} | Live ₹{r['Live Price (₹)']} | Active P&L ₹{r['Active Profit (₹)']:+,.0f} ({r['Return (%)']:+.2f}%)"
+                    f"- {r['Asset']} ({r['Sleeve']}): Qty {r['Qty']} @ Avg ₹{r['Avg Buy (₹)']} | Live ₹{r['Live Price (₹)']} | Active P&L {fmt_inr(r['Active Profit (₹)'], signed=True)} ({r['Return (%)']:+.2f}%)"
                     for _, r in snap["df"].sort_values("Active Profit (₹)", ascending=False).head(12).iterrows()
                 )
             port_ctx = (
                 f"Live Paper Portfolio Snapshot ({datetime.now(IST).strftime('%y-%m-%d, %H:%M IST')}):\n"
-                f"- Total Equity: ₹{snap['total_value']:,.2f} | Total Net P&L: ₹{snap['total_net_pnl']:+,.2f} ({snap['total_net_pct']:+.2f}%)\n"
-                f"- Live Active Open Profit: ₹{snap['total_active_pnl']:+,.2f} | Realized Micro-Profit: ₹{snap['realized_micro_pnl']:+,.2f}\n"
-                f"- Engine A Core Value: ₹{snap['eng_a_val']:,.0f} (Active P&L ₹{snap['eng_a_pnl']:+,.0f})\n"
-                f"- Engine B Micro Value: ₹{snap['eng_b_val']:,.0f} (Active P&L ₹{snap['eng_b_pnl']:+,.0f})\n"
+                f"- Total Equity: {fmt_inr(snap['total_value'], decimals=2)} | Total Net P&L: {fmt_inr(snap['total_net_pnl'], signed=True, decimals=2)} ({snap['total_net_pct']:+.2f}%)\n"
+                f"- Live Active Open Profit: {fmt_inr(snap['total_active_pnl'], signed=True, decimals=2)} | Realized Micro-Profit: {fmt_inr(snap['realized_micro_pnl'], signed=True, decimals=2)}\n"
+                f"- Engine A Core Value: {fmt_inr(snap['eng_a_val'])} (Active P&L {fmt_inr(snap['eng_a_pnl'], signed=True)})\n"
+                f"- Engine B Micro Value: {fmt_inr(snap['eng_b_val'])} (Active P&L {fmt_inr(snap['eng_b_pnl'], signed=True)})\n"
                 f"Top Active Holdings:\n{top_pos}"
             )
 
@@ -581,7 +715,7 @@ def page_ai_chat():
 
 
 # ==============================================================================
-# 5. PAGE 3: RISK & MATH LAB
+# 6. PAGE 3: RISK & MATH LAB
 # ==============================================================================
 def page_risk_lab():
     st.title("🛡️ Institutional Risk & Math Lab")
@@ -589,11 +723,12 @@ def page_risk_lab():
     rm = state.get("risk_metrics", {}) if state else {}
 
     if rm:
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("95% Daily VaR", f"₹{rm.get('var_95_inr', 0):,.0f}", f"{rm.get('var_95_pct', 0):.2f}%")
-        c2.metric("95% Expected Shortfall (CVaR)", f"₹{rm.get('cvar_95_inr', 0):,.0f}", f"{rm.get('cvar_95_pct', 0):.2f}%")
-        c3.metric("Sharpe / Sortino", f"{rm.get('sharpe', 0):.2f}", f"Sortino: {rm.get('sortino', 0):.2f}")
-        c4.metric("Nifty 50 Beta & Vol", f"{rm.get('beta_nifty', 0):.2f}β", f"Ann Vol: {rm.get('ann_vol_pct', 0):.1f}%")
+        render_kpi_grid([
+            {"label": "95% Daily VaR", "value": fmt_inr(rm.get("var_95_inr", 0)), "sub": f"{rm.get('var_95_pct', 0):.2f}% daily tail risk", "color": "#f59e0b"},
+            {"label": "95% Expected Shortfall (CVaR)", "value": fmt_inr(rm.get("cvar_95_inr", 0)), "sub": f"{rm.get('cvar_95_pct', 0):.2f}% tail average", "color": "#ef4444"},
+            {"label": "Sharpe / Sortino", "value": f"{rm.get('sharpe', 0):.2f}", "sub": f"Sortino Ratio: {rm.get('sortino', 0):.2f}", "color": "#22c55e"},
+            {"label": "Nifty 50 Beta & Vol", "value": f"{rm.get('beta_nifty', 0):.2f}β", "sub": f"Annualized Vol: {rm.get('ann_vol_pct', 0):.1f}%", "color": "#38bdf8"},
+        ], min_width_px=210)
     else:
         st.info("Portfolio risk metrics populate after the bot completes a run with active market holdings.")
 
@@ -606,14 +741,15 @@ def page_risk_lab():
 
     raw_kelly = max(0.0, ((win_p * rr) - (1.0 - win_p)) / rr)
     q_kelly = min(0.25 * raw_kelly, 0.08)
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Full Kelly Fraction", f"{raw_kelly*100:.2f}%")
-    m2.metric("Quarter-Kelly Cap (Max 8%)", f"{q_kelly*100:.2f}%")
-    m3.metric("Suggested Position Size", f"₹{cap * q_kelly:,.0f}")
+    render_kpi_grid([
+        {"label": "Full Kelly Fraction", "value": f"{raw_kelly*100:.2f}%", "sub": "Theoretical optimal bet"},
+        {"label": "Quarter-Kelly Cap (Max 8%)", "value": f"{q_kelly*100:.2f}%", "sub": "Engine B single-stock cap", "color": "#38bdf8"},
+        {"label": "Suggested Position Size", "value": fmt_inr(cap * q_kelly), "sub": fmt_cr_lakh(cap * q_kelly), "color": "#22c55e"},
+    ], min_width_px=210)
 
 
 # ==============================================================================
-# 6. PAGE 4: STRATEGY & PATTERNS
+# 7. PAGE 4: STRATEGY & PATTERNS
 # ==============================================================================
 def page_strategy_patterns():
     st.title("🧠 Today's AI Strategy & Detected Patterns")
@@ -652,7 +788,7 @@ def page_strategy_patterns():
 
 
 # ==============================================================================
-# 7. PAGE 5: MUTUAL FUNDS & MONEY MARKET
+# 8. PAGE 5: MUTUAL FUNDS & MONEY MARKET
 # ==============================================================================
 def page_mf_mm():
     st.title("🏦 Mutual Funds & Overnight Money Market")
@@ -693,7 +829,7 @@ def page_mf_mm():
 
 
 # ==============================================================================
-# 8. PAGE 6: STOCK CHARTS
+# 9. PAGE 6: STOCK CHARTS
 # ==============================================================================
 def page_stock_charts():
     st.title("📈 Live NSE Stock Charts")
@@ -721,7 +857,7 @@ def page_stock_charts():
 
 
 # ==============================================================================
-# 9. PAGE 7: DAILY NEWS
+# 10. PAGE 7: DAILY NEWS
 # ==============================================================================
 def page_daily_news():
     st.title("📰 Live Indian Market News & Sentiment")
@@ -743,7 +879,7 @@ def page_daily_news():
 
 
 # ==============================================================================
-# 10. PAGE 8: ALL LISTED STOCKS
+# 11. PAGE 8: ALL LISTED STOCKS
 # ==============================================================================
 def page_all_stocks():
     df = load_all_nse_stocks()
@@ -766,7 +902,7 @@ def page_all_stocks():
 
 
 # ==============================================================================
-# 11. MULTI-PAGE NAVIGATION
+# 12. MULTI-PAGE NAVIGATION
 # ==============================================================================
 pg = st.navigation({
     "Institutional Desk": [
