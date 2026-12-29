@@ -1,129 +1,76 @@
 {
-  "date": "2026-12-28",
-  "created_at": "2026-12-28 11:11 IST",
+  "date": "2026-12-29",
+  "created_at": "2026-12-29 17:14 IST",
   "picks": {
     "CIPLA.NS": {
       "bias": "BULLISH",
-      "ai_prob": 59.4,
-      "news": 0.0,
-      "composite": 58.9,
+      "ai_prob": 62.6,
+      "news": 0.28,
+      "composite": 61.2,
       "kelly_weight": 8.0,
-      "daily_atr": 36.59,
-      "last_close": 1539.5,
+      "daily_atr": 37.61,
+      "last_close": 1513.0,
       "patterns": [
-        "Hammer Reversal",
         "Golden Trend"
       ]
     },
-    "DRREDDY.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 39.5,
-      "news": 0.0,
-      "composite": 48.7,
-      "kelly_weight": 4.49,
-      "daily_atr": 37.34,
-      "last_close": 1357.6,
-      "patterns": [
-        "Bullish Engulfing",
-        "Golden Trend"
-      ]
-    },
-    "HCLTECH.NS": {
+    "HAL.NS": {
       "bias": "BULLISH",
-      "ai_prob": 68.8,
-      "news": 0.0,
-      "composite": 61.9,
+      "ai_prob": 63.6,
+      "news": 0.26,
+      "composite": 61.6,
       "kelly_weight": 8.0,
-      "daily_atr": 45.6,
-      "last_close": 1402.3,
+      "daily_atr": 157.5,
+      "last_close": 5452.0,
       "patterns": [
         "Golden Trend"
       ]
     },
     "SUNPHARMA.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 48.6,
-      "news": 0.0,
-      "composite": 50.7,
-      "kelly_weight": 5.3,
-      "daily_atr": 44.6,
-      "last_close": 2155.8,
+      "bias": "BULLISH",
+      "ai_prob": 47.3,
+      "news": 0.35,
+      "composite": 53.5,
+      "kelly_weight": 6.41,
+      "daily_atr": 43.76,
+      "last_close": 2167.5,
       "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "DRREDDY.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 43.4,
+      "news": 0.11,
+      "composite": 51.3,
+      "kelly_weight": 5.52,
+      "daily_atr": 36.59,
+      "last_close": 1358.0,
+      "patterns": [
+        "Hammer Reversal",
         "Golden Trend"
       ]
     },
     "INDUSINDBK.NS": {
       "bias": "BULLISH",
-      "ai_prob": 59.4,
-      "news": 0.0,
-      "composite": 58.9,
+      "ai_prob": 62.5,
+      "news": 0.24,
+      "composite": 60.8,
       "kelly_weight": 8.0,
-      "daily_atr": 28.71,
-      "last_close": 1004.5,
-      "patterns": [
-        "Hammer Reversal",
-        "Golden Trend"
-      ]
-    },
-    "TECHM.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 64.3,
-      "news": 0.0,
-      "composite": 64.6,
-      "kelly_weight": 8.0,
-      "daily_atr": 27.37,
-      "last_close": 894.6,
-      "patterns": [
-        "Hammer Reversal",
-        "Oversold Z-Score (-1.7)",
-        "Golden Trend"
-      ]
-    },
-    "HAL.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 48.3,
-      "news": 0.0,
-      "composite": 50.6,
-      "kelly_weight": 5.23,
-      "daily_atr": 151.79,
-      "last_close": 5613.5,
+      "daily_atr": 29.25,
+      "last_close": 988.0,
       "patterns": [
         "Golden Trend"
       ]
     },
-    "SBIN.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 57.3,
-      "news": 0.0,
-      "composite": 55.5,
-      "kelly_weight": 7.21,
-      "daily_atr": 22.65,
-      "last_close": 1096.3,
-      "patterns": [
-        "Golden Trend"
-      ]
-    },
-    "TITAN.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 51.5,
-      "news": 0.0,
-      "composite": 54.6,
-      "kelly_weight": 6.84,
-      "daily_atr": 110.6,
-      "last_close": 4769.1,
-      "patterns": [
-        "Bollinger Squeeze",
-        "Golden Trend"
-      ]
-    },
-    "INFY.NS": {
+    "HCLTECH.NS": {
       "bias": "BULLISH",
       "ai_prob": 52.4,
-      "news": 0.0,
-      "composite": 55.1,
-      "kelly_weight": 7.03,
-      "daily_atr": 30.96,
-      "last_close": 1087.4,
+      "news": 0.32,
+      "composite": 58.3,
+      "kelly_weight": 8.0,
+      "daily_atr": 42.44,
+      "last_close": 1399.9,
       "patterns": [
         "Hammer Reversal",
         "Golden Trend"
@@ -131,109 +78,159 @@
     },
     "BEL.NS": {
       "bias": "BULLISH",
-      "ai_prob": 56.3,
-      "news": 0.0,
-      "composite": 59.5,
+      "ai_prob": 79.0,
+      "news": 0.19,
+      "composite": 70.9,
       "kelly_weight": 8.0,
-      "daily_atr": 9.24,
-      "last_close": 412.1,
+      "daily_atr": 9.04,
+      "last_close": 400.0,
+      "patterns": [
+        "20D Breakdown",
+        "Bollinger Squeeze",
+        "Oversold Z-Score (-2.8)",
+        "Golden Trend"
+      ]
+    },
+    "TECHM.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 58.2,
+      "news": 0.32,
+      "composite": 61.5,
+      "kelly_weight": 8.0,
+      "daily_atr": 25.64,
+      "last_close": 905.3,
+      "patterns": [
+        "Hammer Reversal",
+        "Golden Trend"
+      ]
+    },
+    "SBIN.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 53.9,
+      "news": 0.24,
+      "composite": 53.1,
+      "kelly_weight": 6.23,
+      "daily_atr": 23.14,
+      "last_close": 1085.1,
+      "patterns": [
+        "Bearish Engulfing",
+        "Golden Trend"
+      ]
+    },
+    "INFY.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 46.8,
+      "news": 0.47,
+      "composite": 55.2,
+      "kelly_weight": 7.09,
+      "daily_atr": 27.79,
+      "last_close": 1088.5,
+      "patterns": [
+        "Hammer Reversal"
+      ]
+    },
+    "ASIANPAINT.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 47.5,
+      "news": 0.13,
+      "composite": 50.7,
+      "kelly_weight": 5.27,
+      "daily_atr": 50.88,
+      "last_close": 2450.0,
+      "patterns": [
+        "20D Breakdown",
+        "Oversold Z-Score (-2.1)",
+        "Golden Trend"
+      ]
+    },
+    "BAJFINANCE.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 50.3,
+      "news": 0.39,
+      "composite": 60.1,
+      "kelly_weight": 8.0,
+      "daily_atr": 25.23,
+      "last_close": 1090.3,
       "patterns": [
         "Hammer Reversal",
         "Bollinger Squeeze",
         "Golden Trend"
       ]
     },
-    "ASIANPAINT.NS": {
+    "JSWSTEEL.NS": {
       "bias": "BULLISH",
-      "ai_prob": 50.6,
-      "news": 0.0,
-      "composite": 54.8,
-      "kelly_weight": 6.93,
-      "daily_atr": 54.41,
-      "last_close": 2485.4,
+      "ai_prob": 44.9,
+      "news": 0.27,
+      "composite": 52.2,
+      "kelly_weight": 5.87,
+      "daily_atr": 23.44,
+      "last_close": 1318.9,
       "patterns": [
-        "Oversold Z-Score (-1.7)",
+        "Bollinger Squeeze"
+      ]
+    },
+    "TCS.NS": {
+      "bias": "NEUTRAL",
+      "ai_prob": 34.6,
+      "news": 0.4,
+      "composite": 49.3,
+      "kelly_weight": 4.7,
+      "daily_atr": 61.47,
+      "last_close": 2470.7,
+      "patterns": [
+        "Hammer Reversal",
         "Golden Trend"
       ]
     },
-    "BAJFINANCE.NS": {
+    "WIPRO.NS": {
       "bias": "BULLISH",
-      "ai_prob": 47.2,
-      "news": 0.0,
-      "composite": 52.2,
-      "kelly_weight": 5.88,
-      "daily_atr": 26.79,
-      "last_close": 1084.6,
+      "ai_prob": 69.7,
+      "news": 0.46,
+      "composite": 67.7,
+      "kelly_weight": 8.0,
+      "daily_atr": 4.47,
+      "last_close": 183.18,
+      "patterns": [
+        "Hammer Reversal"
+      ]
+    },
+    "TRENT.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 56.0,
+      "news": 0.38,
+      "composite": 58.6,
+      "kelly_weight": 8.0,
+      "daily_atr": 80.84,
+      "last_close": 3264.0,
+      "patterns": [
+        "Golden Trend"
+      ]
+    },
+    "HINDUNILVR.NS": {
+      "bias": "BULLISH",
+      "ai_prob": 45.0,
+      "news": 0.29,
+      "composite": 53.8,
+      "kelly_weight": 6.53,
+      "daily_atr": 42.58,
+      "last_close": 2149.8,
       "patterns": [
         "Bollinger Squeeze",
         "Golden Trend"
       ]
     },
     "AXISBANK.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 40.7,
-      "news": 0.0,
-      "composite": 50.9,
-      "kelly_weight": 5.35,
-      "daily_atr": 25.02,
-      "last_close": 1389.6,
-      "patterns": [
-        "Hammer Reversal",
-        "Bollinger Squeeze",
-        "Golden Trend"
-      ]
-    },
-    "TCS.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 34.6,
-      "news": 0.0,
-      "composite": 45.3,
-      "kelly_weight": 3.5,
-      "daily_atr": 64.34,
-      "last_close": 2472.4,
-      "patterns": [
-        "Hammer Reversal",
-        "Golden Trend"
-      ]
-    },
-    "DLF.NS": {
-      "bias": "NEUTRAL",
-      "ai_prob": 41.0,
-      "news": 0.0,
-      "composite": 48.8,
-      "kelly_weight": 4.51,
-      "daily_atr": 17.19,
-      "last_close": 780.3,
-      "patterns": [
-        "Bollinger Squeeze",
-        "Golden Trend"
-      ]
-    },
-    "ITC.NS": {
       "bias": "BULLISH",
-      "ai_prob": 46.1,
-      "news": 0.0,
-      "composite": 53.9,
-      "kelly_weight": 6.55,
-      "daily_atr": 5.85,
-      "last_close": 296.05,
+      "ai_prob": 45.2,
+      "news": 0.33,
+      "composite": 56.6,
+      "kelly_weight": 7.66,
+      "daily_atr": 24.77,
+      "last_close": 1394.9,
       "patterns": [
         "Hammer Reversal",
         "Bollinger Squeeze",
         "Golden Trend"
-      ]
-    },
-    "WIPRO.NS": {
-      "bias": "BULLISH",
-      "ai_prob": 72.4,
-      "news": 0.0,
-      "composite": 67.6,
-      "kelly_weight": 8.0,
-      "daily_atr": 4.79,
-      "last_close": 182.07,
-      "patterns": [
-        "Hammer Reversal",
-        "Oversold Z-Score (-1.7)"
       ]
     }
   }
