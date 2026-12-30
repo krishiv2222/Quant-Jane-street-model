@@ -908,4 +908,326 @@ def fetch_quick_live_context(tickers):
     for t in tickers:
         try:
             df = yf.download(t, period="3mo", auto_adjust=True, progress=False, threads=False)
-            if df is
+            if df is None or df.empty:
+                continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            c = df["Close"].dropna().astype(float)
+            if len(c) < 15:
+                continue
+            last_p = float(c.iloc[-1])
+            chg_1d = float((c.iloc[-1] / c.iloc[-2] - 1.0) * 100.0)
+            d = c.diff()
+            gain = d.clip(lower=0).rolling(14).mean()
+            loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
+            rsi = float((100.0 - (100.0 / (1.0 + (gain / loss)))).iloc[-1])
+            lines.append(f"- {t}: ₹{last_p:,.2f} (1D: {chg_1d:+.2f}%, RSI-14: {rsi:.1f})")
+        except Exception:
+            continue
+    return "\n".join(lines)
+
+
+def call_gemini_chat(prompt, system_context):
+    api_key = st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", "")).strip()
+    if not api_key or not HAS_GENAI:
+        return "Gemini API key or `google-genai` package is missing in Streamlit Secrets.", "Unavailable"
+
+    client = genai.Client(api_key=api_key)
+    preferred = [
+        st.session_state.get("gemini_cached_model"),
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ]
+    candidates = [m for m in dict.fromkeys(preferred) if m]
+
+    full_prompt = f"{system_context}\n\nUser Question:\n{prompt}"
+    last_err = None
+    for model_name in candidates:
+        try:
+            resp = client.models.generate_content(model=model_name, contents=full_prompt)
+            if resp and resp.text:
+                st.session_state["gemini_cached_model"] = model_name
+                return resp.text, model_name
+        except Exception as e:
+            last_err = str(e)
+            continue
+    return f"Could not reach Gemini right now (`{last_err}`). Check your `GEMINI_API_KEY` quota or retry.", "Error"
+
+
+def page_ai_chat():
+    st.title("💬 AI Quant Chat")
+    sb_url, sb_key = get_supabase_creds()
+    sb_state, sb_pos, _, _ = fetch_supabase_live(sb_url, sb_key) if (sb_url and sb_key) else (None, [], [], None)
+    state = load_json_fresh(PORTFOLIO_FILE)
+    snap = compute_live_portfolio_snapshot(state) if state else None
+
+    if "chat_messages" not in st.session_state:
+        st.session_state["chat_messages"] = []
+
+    for msg in st.session_state["chat_messages"]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg.get("model"):
+                st.caption(f"— Gemini AI ({msg['model']})")
+
+    if st.session_state["chat_messages"]:
+        if st.button("Clear Conversation"):
+            st.session_state["chat_messages"] = []
+            st.rerun()
+
+    prompt = st.chat_input("Ask ANYTHING — e.g. 'My live millisecond profits', 'Infosys vs Reliance', 'Explain Sharpe ratio'")
+    if prompt:
+        st.session_state["chat_messages"].append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+
+        tickers = extract_tickers_from_prompt(prompt)
+        live_mkt = fetch_quick_live_context(tickers) if tickers else ""
+
+        port_ctx = ""
+        if sb_state:
+            sb_lines = "\n".join(
+                f"- {r['symbol']} ({r['strategy']}): Qty {r['qty']} @ Avg ₹{float(r['avg_buy']):,.2f} | "
+                f"Live ₹{float(r['live_price']):,.2f} | Active P&L {fmt_inr(r['active_pnl'], signed=True)} ({float(r['return_pct']):+.2f}%)"
+                for r in sb_pos[:12]
+            )
+            port_ctx += (
+                f"Live Millisecond Engine (Supabase):\n"
+                f"- Total Equity: {fmt_inr(sb_state['total_equity'], decimals=2)} | "
+                f"Open P&L: {fmt_inr(sb_state['open_pnl'], signed=True, decimals=2)} | "
+                f"Booked Micro-Profit: {fmt_inr(sb_state['realized_micro_pnl'], signed=True, decimals=2)}\n"
+                f"- Latency: p50 {float(sb_state['p50_latency_us']):.1f} µs, p99 {float(sb_state['p99_latency_us']):.1f} µs | "
+                f"Ticks: {int(sb_state['ticks_processed']):,}\n"
+                f"Open Micro Positions:\n{sb_lines or 'None'}\n\n"
+            )
+        if snap:
+            port_ctx += (
+                f"Scheduled Dual-Engine Desk (GitHub):\n"
+                f"- Total Equity: {fmt_inr(snap['total_value'], decimals=2)} | Total Net P&L: {fmt_inr(snap['total_net_pnl'], signed=True, decimals=2)} ({snap['total_net_pct']:+.2f}%)\n"
+                f"- Engine A Core: {fmt_inr(snap['eng_a_val'])} | Engine B Micro: {fmt_inr(snap['eng_b_val'])}"
+            )
+
+        sys_ctx = (
+            "You are an institutional Indian quantitative analyst assistant for a ₹1 Crore virtual paper-trading desk. "
+            "Be crisp, analytical, and accurate. Include live market numbers when provided and end with a brief educational disclaimer.\n\n"
+            f"{port_ctx}\n\n"
+            f"Live Market Data (as of {datetime.now(IST).strftime('%y-%m-%d, %H:%M IST')}):\n"
+            f"{live_mkt or 'No specific NSE ticker requested.'}"
+        )
+
+        with st.chat_message("assistant"):
+            with st.spinner("Analyzing live market & desk data..."):
+                answer, model_used = call_gemini_chat(prompt, sys_ctx)
+            st.markdown(answer)
+            st.caption(f"— Gemini AI ({model_used})")
+
+        st.session_state["chat_messages"].append({"role": "assistant", "content": answer, "model": model_used})
+
+
+# ==============================================================================
+# 8. PAGE 3: RISK & MATH LAB
+# ==============================================================================
+def page_risk_lab():
+    st.title("🛡️ Institutional Risk & Math Lab")
+    state = load_json_fresh(PORTFOLIO_FILE)
+    rm = state.get("risk_metrics", {}) if state else {}
+
+    if rm:
+        render_kpi_grid([
+            {"label": "95% Daily VaR", "value": fmt_inr(rm.get("var_95_inr", 0)), "sub": f"{rm.get('var_95_pct', 0):.2f}% daily tail risk", "color": "#f59e0b"},
+            {"label": "95% Expected Shortfall (CVaR)", "value": fmt_inr(rm.get("cvar_95_inr", 0)), "sub": f"{rm.get('cvar_95_pct', 0):.2f}% tail average", "color": "#ef4444"},
+            {"label": "Sharpe / Sortino", "value": f"{rm.get('sharpe', 0):.2f}", "sub": f"Sortino Ratio: {rm.get('sortino', 0):.2f}", "color": "#22c55e"},
+            {"label": "Nifty 50 Beta & Vol", "value": f"{rm.get('beta_nifty', 0):.2f}β", "sub": f"Annualized Vol: {rm.get('ann_vol_pct', 0):.1f}%", "color": "#38bdf8"},
+        ], min_width_px=210)
+    else:
+        st.info("Portfolio risk metrics populate after the bot completes a run with active market holdings.")
+
+    st.divider()
+    st.subheader("📐 Interactive Quarter-Kelly & Micro-Trade Risk Calculator")
+    k1, k2, k3 = st.columns(3)
+    win_p = k1.slider("Estimated Win Probability (%)", 35, 80, 56) / 100.0
+    rr = k2.slider("Reward-to-Risk Ratio", 0.8, 3.5, 1.75, 0.05)
+    cap = k3.number_input("Total Desk Capital (₹)", min_value=100_000, value=10_000_000, step=100_000)
+
+    raw_kelly = max(0.0, ((win_p * rr) - (1.0 - win_p)) / rr)
+    q_kelly = min(0.25 * raw_kelly, 0.08)
+    render_kpi_grid([
+        {"label": "Full Kelly Fraction", "value": f"{raw_kelly*100:.2f}%", "sub": "Theoretical optimal bet"},
+        {"label": "Quarter-Kelly Cap (Max 8%)", "value": f"{q_kelly*100:.2f}%", "sub": "Engine B single-stock cap", "color": "#38bdf8"},
+        {"label": "Suggested Position Size", "value": fmt_inr(cap * q_kelly), "sub": fmt_cr_lakh(cap * q_kelly), "color": "#22c55e"},
+    ], min_width_px=210)
+
+
+# ==============================================================================
+# 9. PAGE 4: STRATEGY & PATTERNS
+# ==============================================================================
+def page_strategy_patterns():
+    st.title("🧠 Today's AI Strategy & Detected Patterns")
+    plan = load_json_fresh(PLAN_FILE)
+    picks = plan.get("picks", {}) if plan else {}
+
+    if not picks:
+        st.info("Trigger **Run workflow** in GitHub Actions to run today's NSE pattern & ensemble scan.")
+        return
+
+    st.caption(f"Plan Date: **{plan.get('date')}**  |  Generated: **{plan.get('created_at')}**  |  Shortlisted Picks: **{len(picks)}**")
+    rows = []
+    for t, p in picks.items():
+        rows.append({
+            "Ticker": t,
+            "Bias": p.get("bias", "NEUTRAL"),
+            "Composite Score": float(p.get("composite", 50.0)),
+            "AI Win Prob (%)": float(p.get("ai_prob", 50.0)),
+            "News Sentiment": float(p.get("news", 0.0)),
+            "Kelly Weight (%)": float(p.get("kelly_weight", 0.0)),
+            "Daily ATR (₹)": float(p.get("daily_atr", 0.0)),
+            "Patterns": ", ".join(p.get("patterns", [])),
+        })
+    pdf = pd.DataFrame(rows).sort_values("Composite Score", ascending=False)
+
+    bias_filter = st.multiselect("Filter by Bias", ["BULLISH", "NEUTRAL", "BEARISH"], default=["BULLISH", "NEUTRAL", "BEARISH"])
+    fdf = pdf[pdf["Bias"].isin(bias_filter)]
+    st.dataframe(fdf, use_container_width=True, hide_index=True)
+
+    fig = px.bar(
+        fdf, x="Ticker", y="Composite Score", color="Bias",
+        color_discrete_map={"BULLISH": "#22c55e", "NEUTRAL": "#f59e0b", "BEARISH": "#ef4444"},
+        template="plotly_dark", height=320,
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ==============================================================================
+# 10. PAGE 5: MUTUAL FUNDS & MONEY MARKET
+# ==============================================================================
+def page_mf_mm():
+    st.title("🏦 Mutual Funds & Overnight Money Market")
+    state = load_json_fresh(PORTFOLIO_FILE)
+    schemes = state.get("mf_schemes", {}) if state else {}
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Core Mutual Funds (Live AMFI NAV)")
+        mf_rows = []
+        for k, meta in schemes.items():
+            nav = fetch_live_mf_nav(meta.get("code"))
+            mf_rows.append({"Key": k, "Scheme Name": meta.get("name", k), "Code": meta.get("code"), "Latest NAV (₹)": nav})
+        if mf_rows:
+            st.dataframe(pd.DataFrame(mf_rows), use_container_width=True, hide_index=True)
+        else:
+            st.caption("Core AMFI schemes will populate after the bot runs.")
+
+    with c2:
+        st.subheader("Search Any Indian Mutual Fund")
+        q = st.text_input("Fund Name", value="Parag Parikh Flexi Cap")
+        if q.strip():
+            try:
+                res = requests.get("https://api.mfapi.in/mf/search", params={"q": q.strip()}, timeout=8).json()[:10]
+                if res:
+                    st.dataframe(pd.DataFrame(res), use_container_width=True, hide_index=True)
+            except Exception as e:
+                st.warning(f"MFapi lookup temporarily unavailable: {e}")
+
+    st.divider()
+    st.subheader("💵 LIQUIDCASE.NS (Overnight TREPS / Money Market ETF)")
+    mm_df = yf.download("LIQUIDCASE.NS", period="6mo", auto_adjust=True, progress=False, threads=False)
+    if mm_df is not None and not mm_df.empty:
+        if isinstance(mm_df.columns, pd.MultiIndex):
+            mm_df.columns = mm_df.columns.get_level_values(0)
+        fig = px.line(mm_df.reset_index(), x="Date", y="Close", title="LIQUIDCASE.NS Growth NAV (6M)", template="plotly_dark")
+        st.plotly_chart(fig, use_container_width=True)
+
+
+# ==============================================================================
+# 11. PAGE 6: STOCK CHARTS
+# ==============================================================================
+def page_stock_charts():
+    st.title("📈 Live NSE Stock Charts")
+    c1, c2 = st.columns([2, 1])
+    ticker = c1.text_input("NSE Ticker (include .NS)", value="RELIANCE.NS").strip().upper()
+    period = c2.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y"], index=2)
+
+    df = yf.download(ticker, period=period, auto_adjust=True, progress=False, threads=False)
+    if df is None or df.empty:
+        st.warning(f"No data returned for `{ticker}`.")
+        return
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df = df.dropna(subset=["Close"])
+    df["EMA9"] = df["Close"].ewm(span=9).mean()
+    df["EMA21"] = df["Close"].ewm(span=21).mean()
+
+    fig = go.Figure(data=[
+        go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="Price"),
+        go.Scatter(x=df.index, y=df["EMA9"], line=dict(color="#38bdf8", width=1.5), name="EMA 9"),
+        go.Scatter(x=df.index, y=df["EMA21"], line=dict(color="#f59e0b", width=1.5), name="EMA 21"),
+    ])
+    fig.update_layout(template="plotly_dark", height=480, xaxis_rangeslider_visible=False)
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ==============================================================================
+# 12. PAGE 7: DAILY NEWS
+# ==============================================================================
+def page_daily_news():
+    st.title("📰 Live Indian Market News & Sentiment")
+    query = st.text_input("News Search", value="NSE Nifty Indian stock market")
+    analyzer = SentimentIntensityAnalyzer()
+    url = f"https://news.google.com/rss/search?q={urllib.parse.quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
+    try:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
+        root = ET.fromstring(r.content)
+        for item in root.findall(".//item")[:15]:
+            title = item.findtext("title") or ""
+            link = item.findtext("link") or ""
+            pub = item.findtext("pubDate") or ""
+            score = analyzer.polarity_scores(title)["compound"]
+            badge = "🟢 Bullish" if score >= 0.15 else ("🔴 Bearish" if score <= -0.15 else "⚪ Neutral")
+            st.markdown(f"**{badge} ({score:+.2f})** — [{title}]({link})  \n*{pub}*")
+    except Exception as e:
+        st.warning(f"Could not fetch live news right now: {e}")
+
+
+# ==============================================================================
+# 13. PAGE 8: ALL LISTED STOCKS
+# ==============================================================================
+def page_all_stocks():
+    df = load_all_nse_stocks()
+    st.title(f"📋 All Listed NSE Stocks ({len(df):,})")
+    c1, c2 = st.columns([3, 1])
+    search = c1.text_input("Search Company Name or Symbol", "")
+    letters = ["ALL"] + sorted(list({s[0].upper() for s in df["SYMBOL"].dropna().astype(str) if s}))
+    letter = c2.selectbox("Starting Letter", letters)
+
+    view = df.copy()
+    if letter != "ALL":
+        view = view[view["SYMBOL"].str.upper().str.startswith(letter)]
+    if search.strip():
+        q = search.strip().lower()
+        view = view[
+            view["SYMBOL"].str.lower().str.contains(q, na=False)
+            | view["NAME OF COMPANY"].str.lower().str.contains(q, na=False)
+        ]
+    st.dataframe(view, use_container_width=True, hide_index=True, height=560)
+
+
+# ==============================================================================
+# 14. MULTI-PAGE NAVIGATION
+# ==============================================================================
+pg = st.navigation({
+    "Institutional Desk": [
+        st.Page(page_live_desk, title="Live ₹1Cr Desk", icon="🔴", url_path="live-desk", default=True),
+        st.Page(page_ai_chat, title="AI Quant Chat", icon="💬", url_path="ai-chat"),
+        st.Page(page_risk_lab, title="Risk & Math Lab", icon="🛡️", url_path="risk-lab"),
+        st.Page(page_strategy_patterns, title="Strategy & Patterns", icon="🧠", url_path="strategy-patterns"),
+    ],
+    "Multi-Asset Markets": [
+        st.Page(page_mf_mm, title="Mutual Funds & MM", icon="🏦", url_path="mutual-funds"),
+        st.Page(page_stock_charts, title="Stock Charts", icon="📈", url_path="stock-charts"),
+        st.Page(page_daily_news, title="Daily News", icon="📰", url_path="daily-news"),
+        st.Page(page_all_stocks, title="All Listed Stocks", icon="📋", url_path="all-stocks"),
+    ],
+})
+pg.run()
