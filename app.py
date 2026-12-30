@@ -107,6 +107,18 @@ def pnl_color(val):
     return "#f8fafc"
 
 
+def fmt_ist_time(iso_str, show_ms=False):
+    if not iso_str:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00")).astimezone(IST)
+        if show_ms:
+            return dt.strftime("%H:%M:%S.") + f"{dt.microsecond // 1000:03d} IST"
+        return dt.strftime("%d %b %Y, %H:%M:%S IST")
+    except Exception:
+        return str(iso_str)
+
+
 def render_kpi_grid(cards, min_width_px=210):
     items_html = []
     for c in cards:
@@ -131,7 +143,66 @@ def render_kpi_grid(cards, min_width_px=210):
 
 
 # ==============================================================================
-# 3. DATA LOADERS & LIVE MARKET PRICING
+# 3. SUPABASE LIVE FEED HELPERS (sb_secret_... & LEGACY KEY COMPATIBLE)
+# ==============================================================================
+def get_supabase_creds():
+    try:
+        sb_url = st.secrets.get("SUPABASE_URL", os.getenv("SUPABASE_URL", "")).strip().rstrip("/")
+        sb_key = st.secrets.get("SUPABASE_KEY", os.getenv("SUPABASE_KEY", "")).strip()
+    except Exception:
+        sb_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+        sb_key = os.getenv("SUPABASE_KEY", "").strip()
+    return sb_url, sb_key
+
+
+def supabase_headers(sb_key):
+    hdrs = {"apikey": sb_key, "Accept": "application/json"}
+    if sb_key and not sb_key.startswith("sb_"):
+        hdrs["Authorization"] = f"Bearer {sb_key}"
+    return hdrs
+
+
+def fetch_supabase_live(sb_url, sb_key):
+    """Fetches real-time engine_state, live_positions, and tick_executions from Supabase."""
+    if not sb_url or not sb_key:
+        return None, [], [], "Supabase Secrets not configured."
+
+    hdrs = supabase_headers(sb_key)
+    try:
+        r_state = requests.get(
+            f"{sb_url}/rest/v1/engine_state",
+            params={"id": "eq.desk_1cr", "select": "*"},
+            headers=hdrs,
+            timeout=5,
+        )
+        if r_state.status_code >= 400:
+            return None, [], [], f"Supabase HTTP {r_state.status_code}: {r_state.text[:160]}"
+        state_rows = r_state.json()
+        state_row = state_rows[0] if state_rows else None
+
+        r_pos = requests.get(
+            f"{sb_url}/rest/v1/live_positions",
+            params={"select": "*", "order": "active_pnl.desc"},
+            headers=hdrs,
+            timeout=5,
+        )
+        pos_rows = r_pos.json() if r_pos.status_code == 200 else []
+
+        r_exec = requests.get(
+            f"{sb_url}/rest/v1/tick_executions",
+            params={"select": "*", "order": "id.desc", "limit": "50"},
+            headers=hdrs,
+            timeout=5,
+        )
+        exec_rows = r_exec.json() if r_exec.status_code == 200 else []
+
+        return state_row, pos_rows, exec_rows, None
+    except Exception as e:
+        return None, [], [], str(e)
+
+
+# ==============================================================================
+# 4. GITHUB JSON & LIVE MARKET DATA LOADERS
 # ==============================================================================
 @st.cache_data(ttl=60, show_spinner=False)
 def load_json_fresh(filename):
@@ -339,7 +410,7 @@ def build_table_with_total(df, cols, label_col="Asset"):
     return pd.concat([view, pd.DataFrame([total_row])], ignore_index=True)
 
 
-def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)"), label_col="Asset"):
+def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)", "P&L (₹)"), label_col="Asset"):
     def color_val(v):
         try:
             if pd.isna(v):
@@ -354,7 +425,7 @@ def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)"), labe
         return ""
 
     def highlight_total(row):
-        if label_col in row.index and str(row[label_col]) == "TOTAL":
+        if label_col and label_col in row.index and str(row[label_col]) == "TOTAL":
             return ["background-color: #1e293b; font-weight: 700;"] * len(row)
         return [""] * len(row)
 
@@ -366,10 +437,12 @@ def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)"), labe
         fmt = {}
         for c in df.columns:
             if "(₹)" in c:
-                is_pnl = c == "Active Profit (₹)"
+                is_pnl = c in ("Active Profit (₹)", "P&L (₹)")
                 fmt[c] = lambda x, s=is_pnl: fmt_inr(x, signed=s, decimals=2)
             elif "(%)" in c:
                 fmt[c] = lambda x: "—" if pd.isna(x) else f"{float(x):+.2f}%"
+            elif "(µs)" in c:
+                fmt[c] = lambda x: "—" if pd.isna(x) else f"{float(x):.1f} µs"
         if fmt:
             styler = styler.format(fmt, na_rep="—")
         return styler
@@ -378,18 +451,252 @@ def style_pnl_dataframe(df, pnl_cols=("Active Profit (₹)", "Return (%)"), labe
 
 
 # ==============================================================================
-# 4. PAGE 1: LIVE ₹1Cr DESK (FULL UNCLIPPED TOTALS & ACTIVE PROFITS)
+# 5. SUPABASE LIVE MILLISECOND RENDERER (AUTO-STREAMS EVERY 3 SECONDS)
+# ==============================================================================
+def _render_supabase_desk_body(sb_url, sb_key):
+    state_row, pos_rows, exec_rows, err = fetch_supabase_live(sb_url, sb_key)
+    if err:
+        st.error(f"Supabase connection issue: `{err}`")
+        st.info("Add `SUPABASE_URL` and `SUPABASE_KEY` (your `sb_secret_...` key) in Streamlit Cloud → Settings → Secrets.")
+        return
+    if not state_row:
+        st.info("Connected to Supabase, waiting for `hft_engine.py` heartbeat. Run Cell 3 in Colab (or your Mumbai server) to stream live ticks.")
+        return
+
+    total_eq = float(state_row.get("total_equity", STARTING_CASH_DEFAULT))
+    cash_b = float(state_row.get("cash", 0.0))
+    eng_a_core = float(state_row.get("engine_a_core", 4_000_000.0))
+    eng_b_active = float(state_row.get("engine_b_active", 0.0))
+    open_pnl = float(state_row.get("open_pnl", 0.0))
+    realized_pnl = float(state_row.get("realized_micro_pnl", 0.0))
+    open_cnt = int(state_row.get("open_positions", 0))
+    ticks = int(state_row.get("ticks_processed", 0))
+    p50_us = float(state_row.get("p50_latency_us", 0.0))
+    p99_us = float(state_row.get("p99_latency_us", 0.0))
+    mode_lbl = str(state_row.get("mode", "SIMULATOR"))
+    status_lbl = str(state_row.get("status", "RUNNING"))
+    updated_str = fmt_ist_time(state_row.get("updated_at"))
+
+    total_net_pnl = total_eq - STARTING_CASH_DEFAULT
+    total_net_pct = (total_net_pnl / STARTING_CASH_DEFAULT) * 100.0
+    eng_b_total_pnl = open_pnl + realized_pnl
+
+    # Check if heartbeat is fresh (< 15 seconds old)
+    pulse_badge = "🟢 LIVE STREAMING" if status_lbl == "RUNNING" else "🛑 CIRCUIT BREAKER"
+    try:
+        dt_upd = datetime.fromisoformat(str(state_row.get("updated_at", "")).replace("Z", "+00:00"))
+        age_sec = (datetime.now(timezone.utc) - dt_upd.astimezone(timezone.utc)).total_seconds()
+        if age_sec > 15:
+            pulse_badge = f"🟡 ENGINE IDLE ({int(age_sec)}s ago)"
+    except Exception:
+        pass
+
+    st.caption(
+        f"**{pulse_badge}**  |  Mode: **`{mode_lbl}`**  |  Region: **`ap-south-1 (Mumbai)`**  |  "
+        f"Last Heartbeat: **{updated_str}**"
+    )
+
+    # --- TOP MILLISECOND TELEMETRY & TOTAL PORTFOLIO CARDS ---
+    st.subheader("⚡ Live Millisecond Portfolio & Execution Telemetry")
+    render_kpi_grid([
+        {
+            "label": "Total Portfolio Value",
+            "value": fmt_inr(total_eq),
+            "sub": f"{fmt_cr_lakh(total_eq)}  •  {total_net_pct:+.2f}% vs ₹1 Cr",
+            "color": "#f8fafc",
+            "sub_color": pnl_color(total_net_pnl),
+        },
+        {
+            "label": "Total Net Profit / Loss",
+            "value": fmt_inr(total_net_pnl, signed=True),
+            "sub": f"Open + Booked Combined ({total_net_pct:+.2f}%)",
+            "color": pnl_color(total_net_pnl),
+        },
+        {
+            "label": "Active Open Profit (Live)",
+            "value": fmt_inr(open_pnl, signed=True),
+            "sub": f"Across {open_cnt}/12 concurrent positions",
+            "color": pnl_color(open_pnl),
+        },
+        {
+            "label": "Booked Micro-Profit",
+            "value": fmt_inr(realized_pnl, signed=True),
+            "sub": "Realized 50% scale-outs & exits",
+            "color": pnl_color(realized_pnl),
+        },
+        {
+            "label": "Tick-to-Order Latency",
+            "value": f"{p50_us:.1f} µs (p50)",
+            "sub": f"p99: {p99_us:.1f} µs ({p99_us / 1000.0:.3f} ms)  •  {ticks:,} ticks",
+            "color": "#38bdf8",
+        },
+        {
+            "label": "40/60 Capital Split",
+            "value": f"{fmt_cr_lakh(eng_b_active)} Active",
+            "sub": f"Core: {fmt_cr_lakh(eng_a_core)}  •  Cash B: {fmt_cr_lakh(cash_b)}",
+            "color": "#f59e0b",
+        },
+    ], min_width_px=215)
+
+    # --- LIVE POSITIONS TABLE WITH TOTAL ROW ---
+    st.subheader(f"📊 Live Engine B Concurrent Positions ({len(pos_rows)}/12 Active)")
+    pos_df = pd.DataFrame()
+    if pos_rows:
+        parsed_pos = []
+        for r in pos_rows:
+            qty = int(float(r.get("qty", 0)))
+            avg_b = float(r.get("avg_buy", 0.0))
+            live_p = float(r.get("live_price", 0.0))
+            inv = qty * avg_b
+            lval = qty * live_p
+            apnl = float(r.get("active_pnl", lval - inv))
+            rpct = float(r.get("return_pct", (apnl / inv * 100.0) if inv > 0 else 0.0))
+            parsed_pos.append({
+                "Asset": r.get("symbol", ""),
+                "Strategy": r.get("strategy", ""),
+                "Qty": qty,
+                "Avg Buy (₹)": avg_b,
+                "Live Price (₹)": live_p,
+                "Invested (₹)": round(inv, 2),
+                "Live Value (₹)": round(lval, 2),
+                "Active Profit (₹)": round(apnl, 2),
+                "Return (%)": round(rpct, 2),
+                "50% Booked": "Yes" if r.get("scaled_out") else "No",
+                "Stop (₹)": float(r.get("stop_price", 0.0)),
+                "Target (₹)": float(r.get("target_price", 0.0)),
+            })
+        pos_df = pd.DataFrame(parsed_pos)
+        cols_live = [
+            "Asset", "Strategy", "Qty", "Avg Buy (₹)", "Live Price (₹)",
+            "Invested (₹)", "Live Value (₹)", "Active Profit (₹)", "Return (%)",
+            "50% Booked", "Stop (₹)", "Target (₹)",
+        ]
+        tbl_live = build_table_with_total(pos_df, cols_live, label_col="Asset")
+        st.dataframe(style_pnl_dataframe(tbl_live), use_container_width=True, hide_index=True)
+    else:
+        st.info("No open Engine B positions right now — waiting for next micro-breakout or snapback tick.")
+
+    # --- LIVE CHARTS: ACTIVE PROFIT PER STOCK + 40/60 ALLOCATION ---
+    st.divider()
+    ch1, ch2 = st.columns(2)
+    with ch1:
+        st.subheader("📈 Active Micro-Profit by Stock (₹)")
+        if not pos_df.empty:
+            p_df = pos_df.sort_values("Active Profit (₹)", ascending=True).copy()
+            p_df["Color"] = np.where(p_df["Active Profit (₹)"] >= 0, "#22c55e", "#ef4444")
+            fig_bar = go.Figure(go.Bar(
+                x=p_df["Active Profit (₹)"],
+                y=p_df["Asset"],
+                orientation="h",
+                marker_color=p_df["Color"],
+                text=[f"{fmt_inr(v, signed=True)} ({r:+.2f}%)" for v, r in zip(p_df["Active Profit (₹)"], p_df["Return (%)"])],
+                textposition="auto",
+            ))
+            fig_bar.update_layout(
+                template="plotly_dark",
+                height=360,
+                margin=dict(l=10, r=20, t=10, b=10),
+                xaxis_title="Active Profit / Loss (₹)",
+                yaxis_title="",
+            )
+            st.plotly_chart(fig_bar, use_container_width=True)
+        else:
+            st.caption("Profit bars appear when Engine B positions are active.")
+
+    with ch2:
+        st.subheader("🥧 Live 40/60 Capital Allocation")
+        alloc_df = pd.DataFrame([
+            {"Bucket": "Engine A — Locked Core (40%)", "Value": max(0.0, eng_a_core)},
+            {"Bucket": "Engine B — Active Micro Trades", "Value": max(0.0, eng_b_active)},
+            {"Bucket": "Engine B — Ready Cash", "Value": max(0.0, cash_b)},
+        ])
+        fig_pie = px.pie(
+            alloc_df, names="Bucket", values="Value", hole=0.45,
+            color_discrete_sequence=["#38bdf8", "#f59e0b", "#22c55e"],
+            template="plotly_dark",
+        )
+        fig_pie.update_layout(height=360, margin=dict(l=10, r=10, t=10, b=10))
+        st.plotly_chart(fig_pie, use_container_width=True)
+
+    # --- MILLISECOND EXECUTION AUDIT TAPE ---
+    st.subheader(f"🧾 Millisecond Execution Tape (Latest {len(exec_rows)} Fills)")
+    if exec_rows:
+        t_rows = []
+        for ex in exec_rows:
+            t_rows.append({
+                "Time (IST)": fmt_ist_time(ex.get("executed_at"), show_ms=True),
+                "Action": ex.get("action", ""),
+                "Asset": ex.get("symbol", ""),
+                "Qty": int(float(ex.get("qty", 0))),
+                "Price (₹)": float(ex.get("price", 0.0)),
+                "P&L (₹)": float(ex.get("pnl", 0.0)),
+                "Latency (µs)": float(ex.get("tick_to_order_us", 0.0)),
+                "Strategy": ex.get("strategy", ""),
+                "Reason": ex.get("reason", ""),
+            })
+        exec_df = pd.DataFrame(t_rows)
+        st.dataframe(
+            style_pnl_dataframe(exec_df, pnl_cols=("P&L (₹)",), label_col=None),
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("Execution fills will stream here automatically.")
+
+
+if hasattr(st, "fragment"):
+    @st.fragment(run_every=3)
+    def _render_supabase_desk_auto(sb_url, sb_key):
+        _render_supabase_desk_body(sb_url, sb_key)
+else:
+    def _render_supabase_desk_auto(sb_url, sb_key):
+        _render_supabase_desk_body(sb_url, sb_key)
+
+
+# ==============================================================================
+# 6. PAGE 1: LIVE ₹1Cr DESK (SUPABASE MILLISECOND + GITHUB SCHEDULED)
 # ==============================================================================
 def page_live_desk():
+    sb_url, sb_key = get_supabase_creds()
+    has_sb = bool(sb_url and sb_key)
+
     top_l, top_r = st.columns([3, 1])
     with top_l:
         st.title("🔴 Live ₹1Cr Dual-Engine Desk")
     with top_r:
         st.write("")
-        if st.button("🔄 Refresh Live Prices", use_container_width=True):
+        if st.button("🔄 Refresh Now", use_container_width=True):
             st.cache_data.clear()
             st.rerun()
 
+    # Data Source Switcher (Auto-defaults to Supabase Millisecond when configured)
+    mode_col, stream_col = st.columns([3, 1])
+    feed_options = ["⚡ Millisecond Engine (Supabase Live)", "🤖 Scheduled Bot (GitHub JSON)"]
+    with mode_col:
+        selected_feed = st.radio(
+            "Execution Feed",
+            feed_options,
+            index=0 if has_sb else 1,
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+    with stream_col:
+        auto_stream = st.toggle(
+            "Auto-Stream (3s)",
+            value=True,
+            disabled=(selected_feed != feed_options[0] or not has_sb),
+        )
+
+    if selected_feed == feed_options[0]:
+        if not has_sb:
+            st.warning("Add `SUPABASE_URL` and `SUPABASE_KEY` in Streamlit Cloud → Settings → Secrets to enable Live Millisecond streaming.")
+        elif auto_stream:
+            _render_supabase_desk_auto(sb_url, sb_key)
+        else:
+            _render_supabase_desk_body(sb_url, sb_key)
+        return
+
+    # --- GITHUB ACTIONS SCHEDULED PORTFOLIO VIEW ---
     state = load_json_fresh(PORTFOLIO_FILE)
     if not state:
         st.warning("No `portfolio.json` found yet. Trigger **Run workflow** in GitHub Actions to launch your ₹1 Crore Desk.")
@@ -401,7 +708,6 @@ def page_live_desk():
     cb_status = "🛑 CIRCUIT BREAKER ACTIVE" if state.get("circuit_breaker") else "🟢 ACTIVE & RUNNING"
     st.caption(f"Live Mark-to-Market: **{now_str}**  |  Last Bot Run: **{last_run}**  |  Status: **{cb_status}**")
 
-    # --- FULL-WIDTH RESPONSIVE TOTAL PORTFOLIO & ACTIVE PROFITS CARDS ---
     st.subheader("💰 Total Portfolio & Active Profits")
     render_kpi_grid([
         {
@@ -443,7 +749,6 @@ def page_live_desk():
         },
     ], min_width_px=215)
 
-    # --- DUAL-ENGINE SPLIT (AUTO-WRAPPING CARDS) ---
     eng_b_total_profit = snap["eng_b_pnl"] + snap["realized_micro_pnl"]
     eng_b_share = (snap["eng_b_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
     eng_a_share = (snap["eng_a_val"] / snap["total_value"] * 100.0) if snap["total_value"] > 0 else 0.0
@@ -471,12 +776,11 @@ def page_live_desk():
         {
             "label": "🛡️ Engine A Core Active P&L",
             "value": fmt_inr(snap["eng_a_pnl"], signed=True),
-            "sub": f"Includes Bonds, Gold/Silver, MFs & LIQUIDCASE",
+            "sub": "Includes Bonds, Gold/Silver, MFs & LIQUIDCASE",
             "color": pnl_color(snap["eng_a_pnl"]),
         },
     ], min_width_px=220)
 
-    # --- LIVE ACTIVE PROFITS TABLES WITH TOTAL ROWS ---
     st.subheader("📊 Live Active Profits by Position (with Totals)")
     tab_all, tab_b, tab_a = st.tabs([
         f"All Active Holdings ({len(snap['df'])})",
@@ -519,7 +823,6 @@ def page_live_desk():
             tbl_a = build_table_with_total(core_src, cols_a, label_col="Asset")
             st.dataframe(style_pnl_dataframe(tbl_a), use_container_width=True, hide_index=True)
 
-    # --- VISUAL CHARTS: PROFIT CONTRIBUTION + ALLOCATION + EQUITY CURVE ---
     st.divider()
     ch1, ch2 = st.columns(2)
     with ch1:
@@ -587,7 +890,7 @@ def page_live_desk():
 
 
 # ==============================================================================
-# 5. PAGE 2: AI QUANT CHAT
+# 7. PAGE 2: AI QUANT CHAT (READS LIVE SUPABASE MILLISECOND + GITHUB STATE)
 # ==============================================================================
 def extract_tickers_from_prompt(prompt):
     found = []
@@ -605,317 +908,4 @@ def fetch_quick_live_context(tickers):
     for t in tickers:
         try:
             df = yf.download(t, period="3mo", auto_adjust=True, progress=False, threads=False)
-            if df is None or df.empty:
-                continue
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            c = df["Close"].dropna().astype(float)
-            if len(c) < 15:
-                continue
-            last_p = float(c.iloc[-1])
-            chg_1d = float((c.iloc[-1] / c.iloc[-2] - 1.0) * 100.0)
-            d = c.diff()
-            gain = d.clip(lower=0).rolling(14).mean()
-            loss = (-d.clip(upper=0)).rolling(14).mean().replace(0, np.nan)
-            rsi = float((100.0 - (100.0 / (1.0 + (gain / loss)))).iloc[-1])
-            lines.append(f"- {t}: ₹{last_p:,.2f} (1D: {chg_1d:+.2f}%, RSI-14: {rsi:.1f})")
-        except Exception:
-            continue
-    return "\n".join(lines)
-
-
-def call_gemini_chat(prompt, system_context):
-    api_key = st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", "")).strip()
-    if not api_key or not HAS_GENAI:
-        return "Gemini API key or `google-genai` package is missing in Streamlit Secrets.", "Unavailable"
-
-    client = genai.Client(api_key=api_key)
-    preferred = [
-        st.session_state.get("gemini_cached_model"),
-        "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-    ]
-    candidates = [m for m in dict.fromkeys(preferred) if m]
-
-    full_prompt = f"{system_context}\n\nUser Question:\n{prompt}"
-    last_err = None
-    for model_name in candidates:
-        try:
-            resp = client.models.generate_content(model=model_name, contents=full_prompt)
-            if resp and resp.text:
-                st.session_state["gemini_cached_model"] = model_name
-                return resp.text, model_name
-        except Exception as e:
-            last_err = str(e)
-            continue
-    return f"Could not reach Gemini right now (`{last_err}`). Check your `GEMINI_API_KEY` quota or retry.", "Error"
-
-
-def page_ai_chat():
-    st.title("💬 AI Quant Chat")
-    state = load_json_fresh(PORTFOLIO_FILE)
-    snap = compute_live_portfolio_snapshot(state) if state else None
-
-    if "chat_messages" not in st.session_state:
-        st.session_state["chat_messages"] = []
-
-    for msg in st.session_state["chat_messages"]:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg.get("model"):
-                st.caption(f"— Gemini AI ({msg['model']})")
-
-    if st.session_state["chat_messages"]:
-        if st.button("Clear Conversation"):
-            st.session_state["chat_messages"] = []
-            st.rerun()
-
-    prompt = st.chat_input("Ask ANYTHING — e.g. 'My active profits summary', 'Infosys vs Reliance', 'Explain Sharpe ratio'")
-    if prompt:
-        st.session_state["chat_messages"].append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.markdown(prompt)
-
-        tickers = extract_tickers_from_prompt(prompt)
-        live_mkt = fetch_quick_live_context(tickers) if tickers else ""
-        port_ctx = ""
-        if snap:
-            top_pos = ""
-            if not snap["df"].empty:
-                top_pos = "\n".join(
-                    f"- {r['Asset']} ({r['Sleeve']}): Qty {r['Qty']} @ Avg ₹{r['Avg Buy (₹)']} | Live ₹{r['Live Price (₹)']} | Active P&L {fmt_inr(r['Active Profit (₹)'], signed=True)} ({r['Return (%)']:+.2f}%)"
-                    for _, r in snap["df"].sort_values("Active Profit (₹)", ascending=False).head(12).iterrows()
-                )
-            port_ctx = (
-                f"Live Paper Portfolio Snapshot ({datetime.now(IST).strftime('%y-%m-%d, %H:%M IST')}):\n"
-                f"- Total Equity: {fmt_inr(snap['total_value'], decimals=2)} | Total Net P&L: {fmt_inr(snap['total_net_pnl'], signed=True, decimals=2)} ({snap['total_net_pct']:+.2f}%)\n"
-                f"- Live Active Open Profit: {fmt_inr(snap['total_active_pnl'], signed=True, decimals=2)} | Realized Micro-Profit: {fmt_inr(snap['realized_micro_pnl'], signed=True, decimals=2)}\n"
-                f"- Engine A Core Value: {fmt_inr(snap['eng_a_val'])} (Active P&L {fmt_inr(snap['eng_a_pnl'], signed=True)})\n"
-                f"- Engine B Micro Value: {fmt_inr(snap['eng_b_val'])} (Active P&L {fmt_inr(snap['eng_b_pnl'], signed=True)})\n"
-                f"Top Active Holdings:\n{top_pos}"
-            )
-
-        sys_ctx = (
-            "You are an institutional Indian quantitative analyst assistant for a ₹1 Crore virtual paper-trading desk. "
-            "Be crisp, analytical, and accurate. Include live market numbers when provided and end with a brief educational disclaimer.\n\n"
-            f"{port_ctx}\n\n"
-            f"Live Market Data (as of {datetime.now(IST).strftime('%y-%m-%d, %H:%M IST')}):\n"
-            f"{live_mkt or 'No specific NSE ticker requested.'}"
-        )
-
-        with st.chat_message("assistant"):
-            with st.spinner("Analyzing live market & desk data..."):
-                answer, model_used = call_gemini_chat(prompt, sys_ctx)
-            st.markdown(answer)
-            st.caption(f"— Gemini AI ({model_used})")
-
-        st.session_state["chat_messages"].append({"role": "assistant", "content": answer, "model": model_used})
-
-
-# ==============================================================================
-# 6. PAGE 3: RISK & MATH LAB
-# ==============================================================================
-def page_risk_lab():
-    st.title("🛡️ Institutional Risk & Math Lab")
-    state = load_json_fresh(PORTFOLIO_FILE)
-    rm = state.get("risk_metrics", {}) if state else {}
-
-    if rm:
-        render_kpi_grid([
-            {"label": "95% Daily VaR", "value": fmt_inr(rm.get("var_95_inr", 0)), "sub": f"{rm.get('var_95_pct', 0):.2f}% daily tail risk", "color": "#f59e0b"},
-            {"label": "95% Expected Shortfall (CVaR)", "value": fmt_inr(rm.get("cvar_95_inr", 0)), "sub": f"{rm.get('cvar_95_pct', 0):.2f}% tail average", "color": "#ef4444"},
-            {"label": "Sharpe / Sortino", "value": f"{rm.get('sharpe', 0):.2f}", "sub": f"Sortino Ratio: {rm.get('sortino', 0):.2f}", "color": "#22c55e"},
-            {"label": "Nifty 50 Beta & Vol", "value": f"{rm.get('beta_nifty', 0):.2f}β", "sub": f"Annualized Vol: {rm.get('ann_vol_pct', 0):.1f}%", "color": "#38bdf8"},
-        ], min_width_px=210)
-    else:
-        st.info("Portfolio risk metrics populate after the bot completes a run with active market holdings.")
-
-    st.divider()
-    st.subheader("📐 Interactive Quarter-Kelly & Micro-Trade Risk Calculator")
-    k1, k2, k3 = st.columns(3)
-    win_p = k1.slider("Estimated Win Probability (%)", 35, 80, 56) / 100.0
-    rr = k2.slider("Reward-to-Risk Ratio", 0.8, 3.5, 1.75, 0.05)
-    cap = k3.number_input("Total Desk Capital (₹)", min_value=100_000, value=10_000_000, step=100_000)
-
-    raw_kelly = max(0.0, ((win_p * rr) - (1.0 - win_p)) / rr)
-    q_kelly = min(0.25 * raw_kelly, 0.08)
-    render_kpi_grid([
-        {"label": "Full Kelly Fraction", "value": f"{raw_kelly*100:.2f}%", "sub": "Theoretical optimal bet"},
-        {"label": "Quarter-Kelly Cap (Max 8%)", "value": f"{q_kelly*100:.2f}%", "sub": "Engine B single-stock cap", "color": "#38bdf8"},
-        {"label": "Suggested Position Size", "value": fmt_inr(cap * q_kelly), "sub": fmt_cr_lakh(cap * q_kelly), "color": "#22c55e"},
-    ], min_width_px=210)
-
-
-# ==============================================================================
-# 7. PAGE 4: STRATEGY & PATTERNS
-# ==============================================================================
-def page_strategy_patterns():
-    st.title("🧠 Today's AI Strategy & Detected Patterns")
-    plan = load_json_fresh(PLAN_FILE)
-    picks = plan.get("picks", {}) if plan else {}
-
-    if not picks:
-        st.info("Trigger **Run workflow** in GitHub Actions to run today's NSE pattern & ensemble scan.")
-        return
-
-    st.caption(f"Plan Date: **{plan.get('date')}**  |  Generated: **{plan.get('created_at')}**  |  Shortlisted Picks: **{len(picks)}**")
-    rows = []
-    for t, p in picks.items():
-        rows.append({
-            "Ticker": t,
-            "Bias": p.get("bias", "NEUTRAL"),
-            "Composite Score": float(p.get("composite", 50.0)),
-            "AI Win Prob (%)": float(p.get("ai_prob", 50.0)),
-            "News Sentiment": float(p.get("news", 0.0)),
-            "Kelly Weight (%)": float(p.get("kelly_weight", 0.0)),
-            "Daily ATR (₹)": float(p.get("daily_atr", 0.0)),
-            "Patterns": ", ".join(p.get("patterns", [])),
-        })
-    pdf = pd.DataFrame(rows).sort_values("Composite Score", ascending=False)
-
-    bias_filter = st.multiselect("Filter by Bias", ["BULLISH", "NEUTRAL", "BEARISH"], default=["BULLISH", "NEUTRAL", "BEARISH"])
-    fdf = pdf[pdf["Bias"].isin(bias_filter)]
-    st.dataframe(fdf, use_container_width=True, hide_index=True)
-
-    fig = px.bar(
-        fdf, x="Ticker", y="Composite Score", color="Bias",
-        color_discrete_map={"BULLISH": "#22c55e", "NEUTRAL": "#f59e0b", "BEARISH": "#ef4444"},
-        template="plotly_dark", height=320,
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-
-# ==============================================================================
-# 8. PAGE 5: MUTUAL FUNDS & MONEY MARKET
-# ==============================================================================
-def page_mf_mm():
-    st.title("🏦 Mutual Funds & Overnight Money Market")
-    state = load_json_fresh(PORTFOLIO_FILE)
-    schemes = state.get("mf_schemes", {}) if state else {}
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("Core Mutual Funds (Live AMFI NAV)")
-        mf_rows = []
-        for k, meta in schemes.items():
-            nav = fetch_live_mf_nav(meta.get("code"))
-            mf_rows.append({"Key": k, "Scheme Name": meta.get("name", k), "Code": meta.get("code"), "Latest NAV (₹)": nav})
-        if mf_rows:
-            st.dataframe(pd.DataFrame(mf_rows), use_container_width=True, hide_index=True)
-        else:
-            st.caption("Core AMFI schemes will populate after the bot runs.")
-
-    with c2:
-        st.subheader("Search Any Indian Mutual Fund")
-        q = st.text_input("Fund Name", value="Parag Parikh Flexi Cap")
-        if q.strip():
-            try:
-                res = requests.get("https://api.mfapi.in/mf/search", params={"q": q.strip()}, timeout=8).json()[:10]
-                if res:
-                    st.dataframe(pd.DataFrame(res), use_container_width=True, hide_index=True)
-            except Exception as e:
-                st.warning(f"MFapi lookup temporarily unavailable: {e}")
-
-    st.divider()
-    st.subheader("💵 LIQUIDCASE.NS (Overnight TREPS / Money Market ETF)")
-    mm_df = yf.download("LIQUIDCASE.NS", period="6mo", auto_adjust=True, progress=False, threads=False)
-    if mm_df is not None and not mm_df.empty:
-        if isinstance(mm_df.columns, pd.MultiIndex):
-            mm_df.columns = mm_df.columns.get_level_values(0)
-        fig = px.line(mm_df.reset_index(), x="Date", y="Close", title="LIQUIDCASE.NS Growth NAV (6M)", template="plotly_dark")
-        st.plotly_chart(fig, use_container_width=True)
-
-
-# ==============================================================================
-# 9. PAGE 6: STOCK CHARTS
-# ==============================================================================
-def page_stock_charts():
-    st.title("📈 Live NSE Stock Charts")
-    c1, c2 = st.columns([2, 1])
-    ticker = c1.text_input("NSE Ticker (include .NS)", value="RELIANCE.NS").strip().upper()
-    period = c2.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y"], index=2)
-
-    df = yf.download(ticker, period=period, auto_adjust=True, progress=False, threads=False)
-    if df is None or df.empty:
-        st.warning(f"No data returned for `{ticker}`.")
-        return
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df.dropna(subset=["Close"])
-    df["EMA9"] = df["Close"].ewm(span=9).mean()
-    df["EMA21"] = df["Close"].ewm(span=21).mean()
-
-    fig = go.Figure(data=[
-        go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="Price"),
-        go.Scatter(x=df.index, y=df["EMA9"], line=dict(color="#38bdf8", width=1.5), name="EMA 9"),
-        go.Scatter(x=df.index, y=df["EMA21"], line=dict(color="#f59e0b", width=1.5), name="EMA 21"),
-    ])
-    fig.update_layout(template="plotly_dark", height=480, xaxis_rangeslider_visible=False)
-    st.plotly_chart(fig, use_container_width=True)
-
-
-# ==============================================================================
-# 10. PAGE 7: DAILY NEWS
-# ==============================================================================
-def page_daily_news():
-    st.title("📰 Live Indian Market News & Sentiment")
-    query = st.text_input("News Search", value="NSE Nifty Indian stock market")
-    analyzer = SentimentIntensityAnalyzer()
-    url = f"https://news.google.com/rss/search?q={urllib.parse.quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
-    try:
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
-        root = ET.fromstring(r.content)
-        for item in root.findall(".//item")[:15]:
-            title = item.findtext("title") or ""
-            link = item.findtext("link") or ""
-            pub = item.findtext("pubDate") or ""
-            score = analyzer.polarity_scores(title)["compound"]
-            badge = "🟢 Bullish" if score >= 0.15 else ("🔴 Bearish" if score <= -0.15 else "⚪ Neutral")
-            st.markdown(f"**{badge} ({score:+.2f})** — [{title}]({link})  \n*{pub}*")
-    except Exception as e:
-        st.warning(f"Could not fetch live news right now: {e}")
-
-
-# ==============================================================================
-# 11. PAGE 8: ALL LISTED STOCKS
-# ==============================================================================
-def page_all_stocks():
-    df = load_all_nse_stocks()
-    st.title(f"📋 All Listed NSE Stocks ({len(df):,})")
-    c1, c2 = st.columns([3, 1])
-    search = c1.text_input("Search Company Name or Symbol", "")
-    letters = ["ALL"] + sorted(list({s[0].upper() for s in df["SYMBOL"].dropna().astype(str) if s}))
-    letter = c2.selectbox("Starting Letter", letters)
-
-    view = df.copy()
-    if letter != "ALL":
-        view = view[view["SYMBOL"].str.upper().str.startswith(letter)]
-    if search.strip():
-        q = search.strip().lower()
-        view = view[
-            view["SYMBOL"].str.lower().str.contains(q, na=False)
-            | view["NAME OF COMPANY"].str.lower().str.contains(q, na=False)
-        ]
-    st.dataframe(view, use_container_width=True, hide_index=True, height=560)
-
-
-# ==============================================================================
-# 12. MULTI-PAGE NAVIGATION
-# ==============================================================================
-pg = st.navigation({
-    "Institutional Desk": [
-        st.Page(page_live_desk, title="Live ₹1Cr Desk", icon="🔴", url_path="live-desk", default=True),
-        st.Page(page_ai_chat, title="AI Quant Chat", icon="💬", url_path="ai-chat"),
-        st.Page(page_risk_lab, title="Risk & Math Lab", icon="🛡️", url_path="risk-lab"),
-        st.Page(page_strategy_patterns, title="Strategy & Patterns", icon="🧠", url_path="strategy-patterns"),
-    ],
-    "Multi-Asset Markets": [
-        st.Page(page_mf_mm, title="Mutual Funds & MM", icon="🏦", url_path="mutual-funds"),
-        st.Page(page_stock_charts, title="Stock Charts", icon="📈", url_path="stock-charts"),
-        st.Page(page_daily_news, title="Daily News", icon="📰", url_path="daily-news"),
-        st.Page(page_all_stocks, title="All Listed Stocks", icon="📋", url_path="all-stocks"),
-    ],
-})
-pg.run()
+            if df is
