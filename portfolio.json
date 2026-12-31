@@ -1,7 +1,7 @@
 {
   "schema_version": "institutional_1cr_v1",
   "starting_cash": 10000000.0,
-  "cash": 194501.91319770296,
+  "cash": 198799.47719079396,
   "holdings": {
     "MF:NIFTY50_IDX": 3892.968,
     "MF:PARAG_FLEXI": 6228.945,
@@ -10,19 +10,19 @@
     "SILVERBEES.NS": 2125,
     "LAURUSLABS.NS": 0,
     "DIVISLAB.NS": 0,
-    "LIQUIDCASE.NS": 4207,
-    "TECHM.NS": 872,
-    "HCLTECH.NS": 210,
+    "LIQUIDCASE.NS": 34639,
+    "TECHM.NS": 0,
+    "HCLTECH.NS": 0,
     "SBIN.NS": 0,
     "BAJFINANCE.NS": 724,
     "TITAN.NS": 0,
-    "CIPLA.NS": 327,
+    "CIPLA.NS": 0,
     "WIPRO.NS": 0,
-    "BEL.NS": 1988,
+    "BEL.NS": 0,
     "INDUSINDBK.NS": 791,
     "INFY.NS": 0,
-    "HAL.NS": 147,
-    "TRENT.NS": 119,
+    "HAL.NS": 0,
+    "TRENT.NS": 0,
     "SUNPHARMA.NS": 371
   },
   "avg_buy": {
@@ -33,19 +33,19 @@
     "SILVERBEES.NS": 141.1113438873291,
     "LAURUSLABS.NS": 0.0,
     "DIVISLAB.NS": 0.0,
-    "LIQUIDCASE.NS": 117.74190349725647,
-    "TECHM.NS": 909.7404044433595,
-    "HCLTECH.NS": 1419.5014088867188,
+    "LIQUIDCASE.NS": 117.7831643494974,
+    "TECHM.NS": 0.0,
+    "HCLTECH.NS": 0.0,
     "SBIN.NS": 0.0,
     "BAJFINANCE.NS": 1095.5129911132815,
     "TITAN.NS": 0.0,
-    "CIPLA.NS": 1498.6963044433594,
+    "CIPLA.NS": 0.0,
     "WIPRO.NS": 0.0,
-    "BEL.NS": 399.1784522216798,
+    "BEL.NS": 0.0,
     "INDUSINDBK.NS": 1002.5515955566407,
     "INFY.NS": 0.0,
-    "HAL.NS": 5370.4368,
-    "TRENT.NS": 3323.283208886719,
+    "HAL.NS": 0.0,
+    "TRENT.NS": 0.0,
     "SUNPHARMA.NS": 2133.957582226563
   },
   "asset_class": {
@@ -72,37 +72,19 @@
     "SUNPHARMA.NS": "Equity"
   },
   "peak_price": {
-    "BEL.NS": 400.8500061035156,
-    "BAJFINANCE.NS": 1094.199951171875,
-    "HAL.NS": 5364.0,
-    "INDUSINDBK.NS": 1001.3499755859375,
-    "TECHM.NS": 914.2999877929688,
-    "TRENT.NS": 3360.199951171875,
-    "CIPLA.NS": 1501.300048828125,
-    "SUNPHARMA.NS": 2131.39990234375,
-    "HCLTECH.NS": 1417.800048828125
+    "BAJFINANCE.NS": 1097.300048828125,
+    "INDUSINDBK.NS": 1005.5,
+    "SUNPHARMA.NS": 2140.0
   },
   "stop_price": {
-    "BEL.NS": 398.19,
-    "BAJFINANCE.NS": 1084.07,
-    "HAL.NS": 5315.14,
-    "INDUSINDBK.NS": 993.06,
-    "TECHM.NS": 907.49,
-    "TRENT.NS": 3341.72,
-    "CIPLA.NS": 1490.27,
-    "SUNPHARMA.NS": 2113.91,
-    "HCLTECH.NS": 1406.46
+    "BAJFINANCE.NS": 1088.09,
+    "INDUSINDBK.NS": 998.6,
+    "SUNPHARMA.NS": 2129.79
   },
   "target_price": {
-    "BEL.NS": 405.88,
     "BAJFINANCE.NS": 1113.9,
-    "HAL.NS": 5460.55,
     "INDUSINDBK.NS": 1019.37,
-    "TECHM.NS": 925.01,
-    "TRENT.NS": 3379.05,
-    "CIPLA.NS": 1523.84,
-    "SUNPHARMA.NS": 2169.77,
-    "HCLTECH.NS": 1443.32
+    "SUNPHARMA.NS": 2169.77
   },
   "mf_schemes": {
     "MF:NIFTY50_IDX": {
@@ -634,6 +616,86 @@
       "Qty": 210,
       "Price (\u20b9)": 1417.8,
       "Reason": "Engine B [MICRO_MOMENTUM_SCALP] | AI 60.8/100 | RSI 64 | 50% Book @ Rs 1428.43 | Stop Rs 1406.46 | Target Rs 1443.32"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "MICRO PROFIT",
+      "Asset": "TECHM.NS",
+      "Qty": 436,
+      "Price (\u20b9)": 918.25,
+      "Reason": "Booked 50% Micro-Profit (+0.94%) | Runner Stop Locked @ Breakeven Rs 911.38"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "AUTO SELL",
+      "Asset": "TECHM.NS",
+      "Qty": 436,
+      "Price (\u20b9)": 918.25,
+      "Reason": "EOD MICRO-PROFIT LOCK (+0.94%) | P&L Rs +3,230"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "AUTO SELL",
+      "Asset": "HCLTECH.NS",
+      "Qty": 210,
+      "Price (\u20b9)": 1425.8,
+      "Reason": "EOD MICRO-PROFIT LOCK (+0.44%) | P&L Rs +963"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "AUTO SELL",
+      "Asset": "CIPLA.NS",
+      "Qty": 327,
+      "Price (\u20b9)": 1504.0,
+      "Reason": "EOD MICRO-PROFIT LOCK (+0.35%) | P&L Rs +1,144"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "MICRO PROFIT",
+      "Asset": "BEL.NS",
+      "Qty": 994,
+      "Price (\u20b9)": 404.15,
+      "Reason": "Booked 50% Micro-Profit (+1.25%) | Runner Stop Locked @ Breakeven Rs 399.9"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "AUTO SELL",
+      "Asset": "BEL.NS",
+      "Qty": 994,
+      "Price (\u20b9)": 404.15,
+      "Reason": "EOD MICRO-PROFIT LOCK (+1.25%) | P&L Rs +4,460"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "MICRO PROFIT",
+      "Asset": "HAL.NS",
+      "Qty": 73,
+      "Price (\u20b9)": 5420.0,
+      "Reason": "Booked 50% Micro-Profit (+0.92%) | Runner Stop Locked @ Breakeven Rs 5380.1"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "AUTO SELL",
+      "Asset": "HAL.NS",
+      "Qty": 74,
+      "Price (\u20b9)": 5420.0,
+      "Reason": "EOD MICRO-PROFIT LOCK (+0.92%) | P&L Rs +3,186"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "AUTO SELL",
+      "Asset": "TRENT.NS",
+      "Qty": 119,
+      "Price (\u20b9)": 3370.0,
+      "Reason": "EOD MICRO-PROFIT LOCK (+1.41%) | P&L Rs +5,078"
+    },
+    {
+      "Time": "2026-12-31 17:08 IST",
+      "Action": "MM SWEEP",
+      "Asset": "LIQUIDCASE.NS",
+      "Qty": 30432,
+      "Price (\u20b9)": 117.73,
+      "Reason": "Treasury Sweep: Idle capital earning overnight TREPS yield"
     }
   ],
   "equity_history": [
@@ -675,9 +737,9 @@
     },
     {
       "date": "2026-12-31",
-      "total_value": 9906845.01,
-      "cash": 194501.91,
-      "pnl": -93154.99
+      "total_value": 9932564.86,
+      "cash": 198799.48,
+      "pnl": -67435.14
     }
   ],
   "latest_signals": {
@@ -913,41 +975,29 @@
     }
   },
   "risk_metrics": {
-    "var_95_pct": -1.29,
-    "var_95_inr": 127320.0,
-    "cvar_95_pct": -1.82,
-    "cvar_95_inr": 180624.0,
-    "ann_vol_pct": 13.01,
-    "sharpe": 0.11,
-    "sortino": 0.16,
-    "beta_nifty": 0.73
+    "var_95_pct": -0.73,
+    "var_95_inr": 72981.0,
+    "cvar_95_pct": -1.14,
+    "cvar_95_inr": 113368.0,
+    "ann_vol_pct": 8.49,
+    "sharpe": -0.04,
+    "sortino": -0.05,
+    "beta_nifty": 0.45
   },
   "peak_portfolio_value": 10002045.65968062,
   "circuit_breaker": false,
-  "last_daily_summary_date": "2026-12-30",
-  "last_run": "2026-12-31 13:39 IST",
+  "last_daily_summary_date": "2026-12-31",
+  "last_run": "2026-12-31 17:08 IST",
   "scaled_out": {
-    "BEL.NS": false,
     "BAJFINANCE.NS": false,
-    "HAL.NS": false,
     "INDUSINDBK.NS": false,
-    "TECHM.NS": false,
-    "TRENT.NS": true,
-    "CIPLA.NS": false,
-    "SUNPHARMA.NS": false,
-    "HCLTECH.NS": false
+    "SUNPHARMA.NS": false
   },
   "entry_strategy": {
-    "BEL.NS": "MICRO_MOMENTUM_SCALP",
     "BAJFINANCE.NS": "BREAKOUT_SURGE",
-    "HAL.NS": "VWAP_PULLBACK",
     "INDUSINDBK.NS": "MICRO_MOMENTUM_SCALP",
-    "TECHM.NS": "VWAP_PULLBACK",
-    "TRENT.NS": "BREAKOUT_SURGE",
-    "CIPLA.NS": "VWAP_PULLBACK",
-    "SUNPHARMA.NS": "MICRO_MOMENTUM_SCALP",
-    "HCLTECH.NS": "MICRO_MOMENTUM_SCALP"
+    "SUNPHARMA.NS": "MICRO_MOMENTUM_SCALP"
   },
   "engine_b_peak_pnl": 8206.050499999841,
-  "realized_micro_pnl": -65277.69504257865
+  "realized_micro_pnl": -36383.58372822337
 }
